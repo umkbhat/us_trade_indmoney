@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { recommendPlan, roundTripCost, type PlanId } from "@/lib/costs";
-import type { Overview, Quote, ScreenResult } from "@/lib/types";
+import type { CredentialStatus, Overview, Quote, ScreenResult } from "@/lib/types";
 
 function money(value: number | null | undefined, digits = 2) {
   if (value == null || Number.isNaN(value)) return "—";
@@ -57,6 +57,11 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
   const [ticket, setTicket] = useState("200");
   const [plan, setPlan] = useState<PlanId>("A");
   const [preview, setPreview] = useState<string | null>(null);
+  const [credentials, setCredentials] = useState<CredentialStatus | null>(
+    initialOverview?.credentials ?? null,
+  );
+  const [refreshNote, setRefreshNote] = useState<string | null>(null);
+  const [refreshingToken, setRefreshingToken] = useState(false);
 
   async function loadOverview() {
     setLoading(true);
@@ -66,10 +71,39 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not load the desk.");
       setOverview(data as Overview);
+      setCredentials((data as Overview).credentials);
     } catch (error) {
       setOverviewError(error instanceof Error ? error.message : "Could not load the desk.");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function loadCredentials() {
+    try {
+      const response = await fetch("/api/credentials");
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not read variable status.");
+      setCredentials(data as CredentialStatus);
+    } catch (error) {
+      setRefreshNote(error instanceof Error ? error.message : "Could not read variable status.");
+    }
+  }
+
+  async function generateToken() {
+    setRefreshingToken(true);
+    setRefreshNote(null);
+    try {
+      const response = await fetch("/api/refresh-token", { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Token generation failed.");
+      setRefreshNote(data.message);
+      await loadOverview();
+      await loadCredentials();
+    } catch (error) {
+      setRefreshNote(error instanceof Error ? error.message : "Token generation failed.");
+    } finally {
+      setRefreshingToken(false);
     }
   }
 
@@ -194,12 +228,13 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
       </section>
 
       <Tabs defaultValue="holdings">
-        <TabsList>
+        <TabsList className="h-auto w-full flex-wrap justify-start">
           <TabsTrigger value="holdings">Frozen holdings</TabsTrigger>
           <TabsTrigger value="blocked">Blocklist</TabsTrigger>
           <TabsTrigger value="screen">US screen</TabsTrigger>
           <TabsTrigger value="costs">Charges</TabsTrigger>
           <TabsTrigger value="capacity">Capacity</TabsTrigger>
+          <TabsTrigger value="variables">Variables</TabsTrigger>
         </TabsList>
 
         <TabsContent value="holdings" className="mt-4">
@@ -443,6 +478,79 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
             </CardContent>
           </Card>
         </TabsContent>
+
+        <TabsContent value="variables" className="mt-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>Update INDmoney variables</CardTitle>
+              <CardDescription>
+                Values stay in App Secrets and are never shown on this page. After you save them, refresh this desk.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Variable</TableHead>
+                    <TableHead>What to enter</TableHead>
+                    <TableHead>Status</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <VariableRow
+                    name="IND_MONEY_ACCESS_TOKEN"
+                    hint="Today’s access token from the Access Tokens page."
+                    set={credentials?.access_token}
+                  />
+                  <VariableRow
+                    name="IND_MONEY_CLIENT_ID"
+                    hint="Client ID shown after TOTP setup. Sent as x-api-key."
+                    set={credentials?.client_id}
+                  />
+                  <VariableRow
+                    name="IND_MONEY_MPIN"
+                    hint="Your INDmoney account MPIN."
+                    set={credentials?.mpin}
+                  />
+                  <VariableRow
+                    name="IND_MONEY_TOTP_SECRET"
+                    hint="Authenticator setup key, not the 6-digit code."
+                    set={credentials?.totp_secret}
+                  />
+                </TableBody>
+              </Table>
+              <p className="text-sm text-muted-foreground">
+                Update the values at{" "}
+                <a
+                  className="underline underline-offset-4"
+                  href="https://cursor.com/dashboard/apps/security/secrets"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Apps &gt; App Secrets
+                </a>
+                . Do not paste them into chat or into this page.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" onClick={() => void loadCredentials()}>
+                  Recheck variables
+                </Button>
+                <Button
+                  onClick={() => void generateToken()}
+                  disabled={!credentials?.totp_ready || refreshingToken}
+                >
+                  {refreshingToken ? "Generating…" : "Generate today’s token"}
+                </Button>
+              </div>
+              {refreshNote ? <p className="text-sm">{refreshNote}</p> : null}
+              {!credentials?.totp_ready ? (
+                <p className="text-sm text-muted-foreground">
+                  Token generation stays off until Client ID, MPIN, and TOTP secret are all set.
+                </p>
+              ) : null}
+            </CardContent>
+          </Card>
+        </TabsContent>
       </Tabs>
     </div>
   );
@@ -456,6 +564,26 @@ function Stat({ label, value, className }: { label: string; value: string; class
         <CardTitle className={className}>{value}</CardTitle>
       </CardHeader>
     </Card>
+  );
+}
+
+function VariableRow({
+  name,
+  hint,
+  set,
+}: {
+  name: string;
+  hint: string;
+  set: boolean | undefined;
+}) {
+  return (
+    <TableRow>
+      <TableCell className="font-medium">{name}</TableCell>
+      <TableCell className="text-muted-foreground">{hint}</TableCell>
+      <TableCell>
+        <Badge variant={set ? "default" : "secondary"}>{set ? "Set" : "Missing"}</Badge>
+      </TableCell>
+    </TableRow>
   );
 }
 

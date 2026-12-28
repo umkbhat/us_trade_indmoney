@@ -70,6 +70,13 @@ export function sampleOverview(): Overview {
     blocked_symbols: blockedSymbols(),
     universe: SAMPLE_UNIVERSE,
     live_trading_enabled: false,
+    credentials: {
+      access_token: false,
+      client_id: false,
+      mpin: false,
+      totp_secret: false,
+      totp_ready: false,
+    },
     notice:
       "Sample data is showing because no INDmoney token is available in this environment. Live holdings and quotes appear after the token is provided as a server secret.",
   };

@@ -1,5 +1,12 @@
+import { credentialStatus, totpReady } from "@/lib/credentials";
 import { blockedSymbols, isComplianceBlocked } from "@/lib/restrictions";
 import { sampleOverview, SAMPLE_QUOTES } from "@/lib/sample-data";
+import {
+  canUseLiveAccount,
+  clearRememberedToken,
+  getAccessToken,
+  refreshAccessToken,
+} from "@/lib/session-token";
 import type {
   Holding,
   Instrument,
@@ -18,13 +25,8 @@ type CacheBox<T> = { at: number; value: T };
 let instrumentCache: CacheBox<Instrument[]> | null = null;
 let lastQuoteCall = 0;
 
-function token(): string | null {
-  const value = process.env.IND_MONEY_ACCESS_TOKEN?.trim();
-  return value ? value : null;
-}
-
 export function hasLiveToken(): boolean {
-  return Boolean(token());
+  return canUseLiveAccount();
 }
 
 export function liveTradingEnabled(): boolean {
@@ -32,10 +34,7 @@ export function liveTradingEnabled(): boolean {
 }
 
 async function apiGet(path: string, accept = "application/json"): Promise<Response> {
-  const access = token();
-  if (!access) {
-    throw new Error("INDmoney token is not configured.");
-  }
+  const access = await getAccessToken();
   const response = await fetch(`${BASE}${path}`, {
     headers: {
       Authorization: access,
@@ -43,6 +42,17 @@ async function apiGet(path: string, accept = "application/json"): Promise<Respon
     },
     cache: "no-store",
   });
+  if ((response.status === 401 || response.status === 403) && totpReady()) {
+    clearRememberedToken();
+    const fresh = await refreshAccessToken();
+    return fetch(`${BASE}${path}`, {
+      headers: {
+        Authorization: fresh,
+        Accept: accept,
+      },
+      cache: "no-store",
+    });
+  }
   return response;
 }
 
@@ -309,7 +319,9 @@ function enrichHoldings(holdings: Holding[], quotes: Record<string, Record<strin
 }
 
 export async function loadOverview(): Promise<Overview> {
-  if (!hasLiveToken()) return sampleOverview();
+  if (!hasLiveToken()) {
+    return { ...sampleOverview(), credentials: credentialStatus() };
+  }
 
   const [market, account, wallet, holdings, instruments] = await Promise.all([
     getMarketStatus(),
@@ -330,6 +342,7 @@ export async function loadOverview(): Promise<Overview> {
     blocked_symbols: blockedSymbols(),
     universe: universeStats(instruments),
     live_trading_enabled: liveTradingEnabled(),
+    credentials: credentialStatus(),
     notice: null,
   };
 }

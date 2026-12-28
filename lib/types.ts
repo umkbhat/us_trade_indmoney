@@ -83,6 +83,14 @@ export type UniverseStats = {
   uk_rows: number;
 };
 
+export type CredentialStatus = {
+  access_token: boolean;
+  client_id: boolean;
+  mpin: boolean;
+  totp_secret: boolean;
+  totp_ready: boolean;
+};
+
 export type Overview = {
   mode: DataMode;
   account_status: string;
@@ -93,6 +101,7 @@ export type Overview = {
   blocked_symbols: string[];
   universe: UniverseStats | null;
   live_trading_enabled: boolean;
+  credentials: CredentialStatus;
   notice: string | null;
 };
 

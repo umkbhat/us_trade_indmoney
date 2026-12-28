@@ -11,11 +11,18 @@ npm install
 npm run dev -- -H 127.0.0.1 -p 43127
 ```
 
-Set `IND_MONEY_ACCESS_TOKEN` in the server environment if you want live account data. Do not put the token in source files, and do not prefix it with `NEXT_PUBLIC_`. Without the token, the desk shows labeled sample data.
+Set these server secrets if you want live account data. Do not put them in source files, and do not prefix them with `NEXT_PUBLIC_`. Without a usable token, the desk shows labeled sample data.
+
+- `IND_MONEY_ACCESS_TOKEN`: current access token
+- `IND_MONEY_CLIENT_ID`: Client ID shown after TOTP setup
+- `IND_MONEY_MPIN`: account MPIN
+- `IND_MONEY_TOTP_SECRET`: authenticator setup key
+
+When Client ID, MPIN, and TOTP secret are set, the desk can generate a new access token after the daily 07:00 IST expiry. The Variables tab shows only whether each secret is set.
 
 ## What it does not do
 
 - It does not sell or add to current holdings.
 - It does not buy or sell `UHG`, `UNH`, `BHGE`, or `BKR`.
 - It does not place live orders.
-- It does not store the access token in the repository.
+- It does not store the access token, MPIN, or TOTP secret in the repository.
