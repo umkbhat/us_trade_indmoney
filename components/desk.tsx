@@ -147,9 +147,9 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
       <header className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
           <p className="text-xs tracking-[0.2em] text-amber-300 uppercase">US session desk</p>
-          <h1 className="mt-1 text-3xl font-semibold tracking-tight">Review first. Frozen names stay frozen.</h1>
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight">Review first. Restricted names stay blocked.</h1>
           <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-            This desk reads your INDmoney US account, screens tradable US stocks, and refuses any buy or sell on names you already hold.
+            This desk reads your INDmoney US account, screens tradable US stocks, and refuses any automated buy or sell on current holdings and on the employment blocklist.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -196,6 +196,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
       <Tabs defaultValue="holdings">
         <TabsList>
           <TabsTrigger value="holdings">Frozen holdings</TabsTrigger>
+          <TabsTrigger value="blocked">Blocklist</TabsTrigger>
           <TabsTrigger value="screen">US screen</TabsTrigger>
           <TabsTrigger value="costs">Charges</TabsTrigger>
           <TabsTrigger value="capacity">Capacity</TabsTrigger>
@@ -246,6 +247,39 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
               ) : (
                 <p className="text-sm text-muted-foreground">No active US holdings were returned.</p>
               )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="blocked" className="mt-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>Employment blocklist</CardTitle>
+              <CardDescription>
+                UHG and BHGE are blocked. UNH and BKR are blocked too, because those are the current listed tickers for UnitedHealth Group and Baker Hughes. No automated buy or sell is allowed on these names.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Symbol</TableHead>
+                    <TableHead>Company</TableHead>
+                    <TableHead>Rule</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(overview?.blocked_symbols ?? ["UHG", "UNH", "BHGE", "BKR"]).map((symbol) => (
+                    <TableRow key={symbol}>
+                      <TableCell className="font-medium">{symbol}</TableCell>
+                      <TableCell>{symbol === "UHG" || symbol === "UNH" ? "UnitedHealth Group" : "Baker Hughes"}</TableCell>
+                      <TableCell>
+                        <Badge variant="destructive">No automated trades</Badge>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             </CardContent>
           </Card>
         </TabsContent>
@@ -306,7 +340,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
                         <TableCell className={tone(row.day_change_percentage)}>{pct(row.day_change_percentage)}</TableCell>
                         <TableCell>{row.volume?.toLocaleString() ?? "—"}</TableCell>
                         <TableCell>{row.spread_pct == null ? "—" : `${row.spread_pct.toFixed(3)}%`}</TableCell>
-                        <TableCell>{row.frozen ? "Frozen" : "Review only"}</TableCell>
+                        <TableCell>{row.blocked ? "Blocked" : row.frozen ? "Frozen" : "Review only"}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -338,7 +372,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
                     {lookup.symbol} last {money(lookup.live_price)} · day {pct(lookup.day_change_percentage)}
                   </p>
                   <p>
-                    Bid {money(lookup.bid_price)} / ask {money(lookup.ask_price)} · {lookup.frozen ? "Frozen holding" : "Not in the freeze list"}
+                    Bid {money(lookup.bid_price)} / ask {money(lookup.ask_price)} · {lookup.blocked ? "Employment blocklist" : lookup.frozen ? "Frozen holding" : "Not restricted"}
                   </p>
                 </div>
               ) : null}

@@ -1,3 +1,4 @@
+import { blockedSymbols, isComplianceBlocked } from "@/lib/restrictions";
 import { sampleOverview, SAMPLE_QUOTES } from "@/lib/sample-data";
 import type {
   Holding,
@@ -281,7 +282,11 @@ export function toQuote(
     session: str(raw.session) || "CLOSED",
     spread_pct: spreadPct(bid, ask, last),
     frozen: frozen.has(symbol),
-    tradable: Boolean(instrument?.is_tradable) && !frozen.has(symbol),
+    blocked: isComplianceBlocked(symbol),
+    tradable:
+      Boolean(instrument?.is_tradable) &&
+      !frozen.has(symbol) &&
+      !isComplianceBlocked(symbol),
   };
 }
 
@@ -322,6 +327,7 @@ export async function loadOverview(): Promise<Overview> {
     wallet,
     holdings: enriched,
     frozen_symbols: enriched.map((holding) => holding.symbol),
+    blocked_symbols: blockedSymbols(),
     universe: universeStats(instruments),
     live_trading_enabled: liveTradingEnabled(),
     notice: null,

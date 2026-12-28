@@ -66,6 +66,7 @@ export type Quote = {
   session: MarketSession;
   spread_pct: number | null;
   frozen: boolean;
+  blocked: boolean;
   tradable: boolean;
 };
 
@@ -89,6 +90,7 @@ export type Overview = {
   wallet: Wallet | null;
   holdings: Holding[];
   frozen_symbols: string[];
+  blocked_symbols: string[];
   universe: UniverseStats | null;
   live_trading_enabled: boolean;
   notice: string | null;

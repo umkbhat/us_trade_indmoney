@@ -1,3 +1,4 @@
+import { blockedSymbols, isComplianceBlocked } from "@/lib/restrictions";
 import type { Holding, MarketStatus, Overview, Quote, UniverseStats, Wallet } from "@/lib/types";
 
 export const SAMPLE_MARKET: MarketStatus = {
@@ -54,6 +55,8 @@ export const SAMPLE_QUOTES: Quote[] = [
   sampleQuote("WIDE", "Sample Wide Spread", 6.1, -2.2, 180_000, 6.0, 6.25),
   sampleQuote("THIN", "Sample Thin Name", 3.4, 0.6, 12_000, 3.3, 3.5),
   sampleQuote("HOLD", "Sample Frozen Holding", 22.5, 0.8, 900_000, 22.48, 22.52),
+  sampleQuote("UNH", "UnitedHealth Group", 520, 0.2, 3_000_000, 519.9, 520.1),
+  sampleQuote("BKR", "Baker Hughes", 48, -0.4, 2_200_000, 47.98, 48.02),
 ];
 
 export function sampleOverview(): Overview {
@@ -64,6 +67,7 @@ export function sampleOverview(): Overview {
     wallet: SAMPLE_WALLET,
     holdings: SAMPLE_HOLDINGS,
     frozen_symbols: ["HOLD"],
+    blocked_symbols: blockedSymbols(),
     universe: SAMPLE_UNIVERSE,
     live_trading_enabled: false,
     notice:
@@ -97,6 +101,7 @@ function sampleQuote(
     session: "REGULAR",
     spread_pct: Math.round(spread * 1000) / 1000,
     frozen: symbol === "HOLD",
-    tradable: symbol !== "HOLD",
+    blocked: isComplianceBlocked(symbol),
+    tradable: symbol !== "HOLD" && !isComplianceBlocked(symbol),
   };
 }

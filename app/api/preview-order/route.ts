@@ -1,6 +1,7 @@
 import { oneWayCost, type PlanId } from "@/lib/costs";
 import { refuseCrossSiteWrite } from "@/lib/guard";
 import { getActiveHoldings, getWallet, hasLiveToken, liveTradingEnabled, lookupSymbol } from "@/lib/indmoney";
+import { complianceBlockReason, isComplianceBlocked, normalizeSymbol } from "@/lib/restrictions";
 
 export async function POST(request: Request) {
   const blocked = refuseCrossSiteWrite(request);
@@ -13,7 +14,7 @@ export async function POST(request: Request) {
     return Response.json({ error: "Send a JSON body." }, { status: 400 });
   }
 
-  const symbol = String(body.symbol ?? "").trim().toUpperCase();
+  const symbol = normalizeSymbol(String(body.symbol ?? ""));
   const side = String(body.side ?? "BUY").toUpperCase();
   const amount = Number(body.amount);
   const plan = String(body.plan ?? "A").toUpperCase() === "B" ? "B" : "A";
@@ -24,6 +25,17 @@ export async function POST(request: Request) {
   }
   if (!Number.isFinite(amount) || amount <= 0) {
     return Response.json({ error: "Amount must be a positive USD number." }, { status: 400 });
+  }
+
+  if (isComplianceBlocked(symbol)) {
+    return Response.json(
+      {
+        error: complianceBlockReason(symbol),
+        blocked: true,
+        live_order_placed: false,
+      },
+      { status: 409 },
+    );
   }
 
   try {

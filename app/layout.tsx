@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "US Session Desk",
-  description: "Review INDmoney US stocks during market hours without touching frozen holdings.",
+  description: "Review INDmoney US stocks during market hours without touching frozen holdings or blocklisted names.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
