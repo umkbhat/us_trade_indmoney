@@ -1,0 +1,435 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { recommendPlan, roundTripCost, type PlanId } from "@/lib/costs";
+import type { Overview, Quote, ScreenResult } from "@/lib/types";
+
+function money(value: number | null | undefined, digits = 2) {
+  if (value == null || Number.isNaN(value)) return "—";
+  return value.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+}
+
+function pct(value: number | null | undefined) {
+  if (value == null || Number.isNaN(value)) return "—";
+  const sign = value > 0 ? "+" : "";
+  return `${sign}${value.toFixed(2)}%`;
+}
+
+function tone(value: number | null | undefined) {
+  if (value == null) return "text-muted-foreground";
+  if (value > 0) return "text-emerald-400";
+  if (value < 0) return "text-rose-400";
+  return "text-muted-foreground";
+}
+
+export function Desk({ initialOverview }: { initialOverview: Overview | null }) {
+  const [overview, setOverview] = useState<Overview | null>(initialOverview);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [screen, setScreen] = useState<ScreenResult | null>(null);
+  const [screenError, setScreenError] = useState<string | null>(null);
+  const [screening, setScreening] = useState(false);
+  const [minPrice, setMinPrice] = useState("5");
+  const [minVolume, setMinVolume] = useState("500000");
+  const [maxSpread, setMaxSpread] = useState("0.40");
+  const [symbol, setSymbol] = useState("");
+  const [lookup, setLookup] = useState<Quote | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [ticket, setTicket] = useState("200");
+  const [plan, setPlan] = useState<PlanId>("A");
+  const [preview, setPreview] = useState<string | null>(null);
+
+  async function loadOverview() {
+    setLoading(true);
+    setOverviewError(null);
+    try {
+      const response = await fetch("/api/overview");
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load the desk.");
+      setOverview(data as Overview);
+    } catch (error) {
+      setOverviewError(error instanceof Error ? error.message : "Could not load the desk.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const holdingsValue = useMemo(() => {
+    return (overview?.holdings ?? []).reduce((sum, row) => sum + (row.market_value ?? 0), 0);
+  }, [overview]);
+
+  const holdingsPnl = useMemo(() => {
+    return (overview?.holdings ?? []).reduce((sum, row) => sum + (row.pnl ?? 0), 0);
+  }, [overview]);
+
+  async function runScreen() {
+    setScreening(true);
+    setScreenError(null);
+    try {
+      const params = new URLSearchParams({
+        min_price: minPrice,
+        min_volume: minVolume,
+        max_spread_pct: maxSpread,
+      });
+      const response = await fetch(`/api/screen?${params.toString()}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Screen failed.");
+      setScreen(data as ScreenResult);
+    } catch (error) {
+      setScreenError(error instanceof Error ? error.message : "Screen failed.");
+    } finally {
+      setScreening(false);
+    }
+  }
+
+  async function runLookup() {
+    setLookupError(null);
+    setLookup(null);
+    try {
+      const response = await fetch(`/api/quote?symbol=${encodeURIComponent(symbol)}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Lookup failed.");
+      setLookup(data as Quote);
+    } catch (error) {
+      setLookupError(error instanceof Error ? error.message : "Lookup failed.");
+    }
+  }
+
+  async function runPreview() {
+    setPreview(null);
+    try {
+      const response = await fetch("/api/preview-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          symbol: lookup?.symbol || symbol,
+          side: "BUY",
+          amount: Number(ticket),
+          plan,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Preview failed.");
+      setPreview(
+        `${data.symbol} buy preview: estimated charges ${money(data.estimated_cost.total)}. Cash available ${money(data.cash_available)}. No live order was sent.`,
+      );
+    } catch (error) {
+      setPreview(error instanceof Error ? error.message : "Preview failed.");
+    }
+  }
+
+  const ticketValue = Number(ticket) || 0;
+  const planA = roundTripCost("A", ticketValue);
+  const planB = roundTripCost("B", ticketValue);
+  const suggestion = recommendPlan(ticketValue || 200);
+
+  return (
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 md:px-6">
+      <header className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+        <div>
+          <p className="text-xs tracking-[0.2em] text-amber-300 uppercase">US session desk</p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight">Review first. Frozen names stay frozen.</h1>
+          <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+            This desk reads your INDmoney US account, screens tradable US stocks, and refuses any buy or sell on names you already hold.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Badge variant={overview?.mode === "live" ? "default" : "secondary"}>
+            {overview?.mode === "live" ? "Live account" : "Sample data"}
+          </Badge>
+          <Badge variant="outline">{overview?.market?.session ?? "Session unknown"}</Badge>
+          <Button variant="outline" onClick={() => void loadOverview()} disabled={loading}>
+            Refresh
+          </Button>
+        </div>
+      </header>
+
+      {overview?.notice ? (
+        <Alert>
+          <AlertTitle>Sample mode</AlertTitle>
+          <AlertDescription>{overview.notice}</AlertDescription>
+        </Alert>
+      ) : null}
+      {!overview && !overviewError ? (
+        <Alert variant="destructive">
+          <AlertTitle>Desk could not load</AlertTitle>
+          <AlertDescription>Refresh to try the account read again.</AlertDescription>
+        </Alert>
+      ) : null}
+      {overviewError ? (
+        <Alert variant="destructive">
+          <AlertTitle>Desk could not load</AlertTitle>
+          <AlertDescription>{overviewError}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat label="Account" value={loading ? "Loading" : overview?.account_status ?? "—"} />
+        <Stat label="Trading cash" value={loading ? "Loading" : money(overview?.wallet?.trading_balance)} />
+        <Stat label="Frozen holdings value" value={loading ? "Loading" : money(holdingsValue)} />
+        <Stat
+          label="Frozen holdings P&L"
+          value={loading ? "Loading" : money(holdingsPnl)}
+          className={tone(holdingsPnl)}
+        />
+      </section>
+
+      <Tabs defaultValue="holdings">
+        <TabsList>
+          <TabsTrigger value="holdings">Frozen holdings</TabsTrigger>
+          <TabsTrigger value="screen">US screen</TabsTrigger>
+          <TabsTrigger value="costs">Charges</TabsTrigger>
+          <TabsTrigger value="capacity">Capacity</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="holdings" className="mt-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>Existing US stocks are locked</CardTitle>
+              <CardDescription>
+                Frozen means the desk can show price and P&L, and it will not buy more, sell, or rebalance these names.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {loading ? (
+                <p className="text-sm text-muted-foreground">Loading holdings…</p>
+              ) : overview?.holdings.length ? (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Symbol</TableHead>
+                      <TableHead>Qty</TableHead>
+                      <TableHead>Avg</TableHead>
+                      <TableHead>Last</TableHead>
+                      <TableHead>Value</TableHead>
+                      <TableHead>P&L</TableHead>
+                      <TableHead>Status</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {overview.holdings.map((row) => (
+                      <TableRow key={row.security_id}>
+                        <TableCell className="font-medium">{row.symbol}</TableCell>
+                        <TableCell>{row.quantity.toFixed(4)}</TableCell>
+                        <TableCell>{money(row.avg_price)}</TableCell>
+                        <TableCell>{money(row.live_price)}</TableCell>
+                        <TableCell>{money(row.market_value)}</TableCell>
+                        <TableCell className={tone(row.pnl)}>
+                          {money(row.pnl)} {pct(row.pnl_pct)}
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant="secondary">Frozen</Badge>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              ) : (
+                <p className="text-sm text-muted-foreground">No active US holdings were returned.</p>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="screen" className="mt-4 space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>Scan tradable US stocks</CardTitle>
+              <CardDescription>
+                A full scan quotes every tradable US stock in batches of 1,000. Frozen holdings can appear in the list, marked locked, and cannot be ticketed.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid gap-3 md:grid-cols-4">
+                <label className="space-y-1 text-sm">
+                  Min price
+                  <Input value={minPrice} onChange={(event) => setMinPrice(event.target.value)} />
+                </label>
+                <label className="space-y-1 text-sm">
+                  Min volume
+                  <Input value={minVolume} onChange={(event) => setMinVolume(event.target.value)} />
+                </label>
+                <label className="space-y-1 text-sm">
+                  Max spread %
+                  <Input value={maxSpread} onChange={(event) => setMaxSpread(event.target.value)} />
+                </label>
+                <div className="flex items-end">
+                  <Button onClick={() => void runScreen()} disabled={screening}>
+                    {screening ? "Scanning…" : "Scan universe"}
+                  </Button>
+                </div>
+              </div>
+              {screenError ? <p className="text-sm text-rose-400">{screenError}</p> : null}
+              {screen ? (
+                <p className="text-sm text-muted-foreground">
+                  Scanned {screen.scanned.toLocaleString()} tradable US stocks, received {screen.quoted.toLocaleString()} quotes, showing {screen.rows.length} names after filters.
+                </p>
+              ) : (
+                <p className="text-sm text-muted-foreground">No scan yet. Start one during US hours for live prices.</p>
+              )}
+              {screen?.rows.length ? (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Symbol</TableHead>
+                      <TableHead>Last</TableHead>
+                      <TableHead>Day</TableHead>
+                      <TableHead>Volume</TableHead>
+                      <TableHead>Spread</TableHead>
+                      <TableHead>Desk</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {screen.rows.map((row) => (
+                      <TableRow key={row.security_id}>
+                        <TableCell className="font-medium">{row.symbol}</TableCell>
+                        <TableCell>{money(row.live_price)}</TableCell>
+                        <TableCell className={tone(row.day_change_percentage)}>{pct(row.day_change_percentage)}</TableCell>
+                        <TableCell>{row.volume?.toLocaleString() ?? "—"}</TableCell>
+                        <TableCell>{row.spread_pct == null ? "—" : `${row.spread_pct.toFixed(3)}%`}</TableCell>
+                        <TableCell>{row.frozen ? "Frozen" : "Review only"}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              ) : null}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Look up one symbol</CardTitle>
+              <CardDescription>Use this to inspect a name before any later trade ticket.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input
+                  value={symbol}
+                  onChange={(event) => setSymbol(event.target.value.toUpperCase())}
+                  placeholder="AAPL"
+                />
+                <Button variant="outline" onClick={() => void runLookup()}>
+                  Get quote
+                </Button>
+              </div>
+              {lookupError ? <p className="text-sm text-rose-400">{lookupError}</p> : null}
+              {lookup ? (
+                <div className="grid gap-2 text-sm sm:grid-cols-2">
+                  <p>
+                    {lookup.symbol} last {money(lookup.live_price)} · day {pct(lookup.day_change_percentage)}
+                  </p>
+                  <p>
+                    Bid {money(lookup.bid_price)} / ask {money(lookup.ask_price)} · {lookup.frozen ? "Frozen holding" : "Not in the freeze list"}
+                  </p>
+                </div>
+              ) : null}
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input value={ticket} onChange={(event) => setTicket(event.target.value)} />
+                <Button onClick={() => void runPreview()}>Preview buy, do not send</Button>
+              </div>
+              {preview ? <p className="text-sm">{preview}</p> : null}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="costs" className="mt-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>Plan A vs Plan B</CardTitle>
+              <CardDescription>
+                Recommended for a {money(ticketValue || 200)} ticket: Plan {suggestion.plan}. {suggestion.reason}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex gap-2">
+                <Button variant={plan === "A" ? "default" : "outline"} onClick={() => setPlan("A")}>
+                  Plan A
+                </Button>
+                <Button variant={plan === "B" ? "default" : "outline"} onClick={() => setPlan("B")}>
+                  Plan B
+                </Button>
+              </div>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Ticket</TableHead>
+                    <TableHead>Plan A round trip</TableHead>
+                    <TableHead>Plan B round trip</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <TableRow>
+                    <TableCell>{money(ticketValue)}</TableCell>
+                    <TableCell>
+                      {money(planA.total)} ({planA.pct.toFixed(2)}%)
+                    </TableCell>
+                    <TableCell>
+                      {money(planB.total)} ({planB.pct.toFixed(2)}%)
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+              <p className="text-sm text-muted-foreground">
+                Estimates include brokerage, 18% GST on brokerage, IFSCA turnover fee, and the sell-side SEC fee. Spread, FX, and tax are extra. Confirm the plan in the INDmoney app.
+              </p>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="capacity" className="mt-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>What US hours can support</CardTitle>
+              <CardDescription>Regular session is 6.5 hours. Quote limits are generous. Order limits are tight.</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-3 md:grid-cols-2">
+              <Capacity title="Review" body="Quotes allow 1,000 symbols per call and 5 calls per second, so the tradable US stock list can be refreshed in a few seconds." />
+              <Capacity title="Trade" body="Place order is limited to 5 per minute. A safe live pace is about 2 new orders per minute after status checks." />
+              <Capacity title="Universe" body={overview?.universe ? `${overview.universe.us_stocks_tradable.toLocaleString()} tradable US stocks and ${overview.universe.us_etfs_tradable.toLocaleString()} tradable US ETFs.` : "Universe counts load with the account."} />
+              <Capacity title="Live orders" body="This build does not send live orders. Preview checks the freeze list and cash only." />
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+function Stat({ label, value, className }: { label: string; value: string; className?: string }) {
+  return (
+    <Card size="sm">
+      <CardHeader>
+        <CardDescription>{label}</CardDescription>
+        <CardTitle className={className}>{value}</CardTitle>
+      </CardHeader>
+    </Card>
+  );
+}
+
+function Capacity({ title, body }: { title: string; body: string }) {
+  return (
+    <div className="rounded-lg border border-border p-3">
+      <p className="font-medium">{title}</p>
+      <p className="mt-1 text-sm text-muted-foreground">{body}</p>
+    </div>
+  );
+}
