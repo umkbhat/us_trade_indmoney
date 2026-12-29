@@ -74,7 +74,7 @@ Tables:
 
 ## Paper day
 
-Live orders stay off. The Paper day tab records dummy buys and sells so the logic can be reviewed for one session.
+`TRADING_MODE=paper` is the default. The Paper day tab records dummy buys and sells. Live orders are sent only when `TRADING_MODE=live` and `LIVE_TRADING=1` are both set, then the desk is restarted. Until then every cycle stays on paper.
 
 Keep the desk running, then in another terminal:
 
@@ -85,6 +85,8 @@ node scripts/paper-session.mjs
 The script posts a paper cycle every 30 seconds to `http://127.0.0.1:45217`. Set `DESK_URL` if the desk is on another port. A cycle stores quotes, rebuilds candles, paper-buys a long opening-range retest, and paper-sells at the last price on a stop or in the last 20 minutes before the close. Shorts are not used. Frozen holdings and `UHG`, `UNH`, `BHGE`, and `BKR` are skipped.
 
 Five-minute candles exist only for the time the desk was polling. The day-level open, high, and low from the quote API are stored, and they do not recreate earlier 5-minute bars.
+
+After a paper session looks right, set `TRADING_MODE=live` and `LIVE_TRADING=1` in `.env`, restart the desk, and keep `node scripts/paper-session.mjs` running. The same scan then sends a market buy, and a market sell on a stop or flatten. It sells only a position this desk opened that day. It does not sell frozen holdings. Leave both values unset or set `TRADING_MODE=paper` to stay on dummy fills.
 
 ## What the desk does
 

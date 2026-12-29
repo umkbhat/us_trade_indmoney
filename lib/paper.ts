@@ -8,7 +8,9 @@ import {
   getMarketStatus,
   hasLiveToken,
 } from "@/lib/indmoney";
+import { placeMarketOrder } from "@/lib/live-orders";
 import { isComplianceBlocked } from "@/lib/restrictions";
+import { tradingMode } from "@/lib/trading-mode";
 
 const PAPER_CASH = 1000;
 const MAX_POSITIONS = 3;
@@ -114,6 +116,7 @@ export async function readPaperBook(symbol?: string) {
     paper_cash_start: PAPER_CASH,
     paper_cash: await paperCash(sessionDate),
     realized_pnl: realized,
+    trading_mode: tradingMode(),
     live_order_placed: false,
     positions: positions.map((row) => ({
       ...row,
@@ -161,7 +164,7 @@ export async function runPaperCycle(): Promise<{ note: string }> {
   const flattenWindow = closeAt > 0 && nowSec >= closeAt - 20 * 60;
 
   if (session !== "REGULAR" && open.length === 0) {
-    const note = `No paper trade. US session is ${session}.`;
+    const note = `Mode ${tradingMode()}. No trade. US session is ${session}.`;
     await sql("insert into paper_cycles (session_date, session, note) values ($1,$2,$3)", [sessionDate, session, note]);
     return { note };
   }
@@ -221,15 +224,43 @@ export async function runPaperCycle(): Promise<{ note: string }> {
         notes.push(`${position.symbol} flatten skipped: no last price.`);
         continue;
       }
-      await flattenPosition(sessionDate, position, price, "flatten");
-      notes.push(`${position.symbol} paper flatten at ${price}.`);
+      if (tradingMode() === "live") {
+        const placed = await placeMarketOrder({
+          sessionDate,
+          securityId: position.security_id,
+          symbol: position.symbol,
+          side: "SELL",
+          quantity: position.quantity,
+          reason: "flatten",
+          frozen,
+        });
+        await sql("delete from paper_positions where session_date = $1 and symbol = $2", [sessionDate, position.symbol]);
+        notes.push(`${position.symbol} live market sell sent, order ${placed.order_id}.`);
+      } else {
+        await flattenPosition(sessionDate, position, price, "flatten");
+        notes.push(`${position.symbol} paper flatten at ${price}.`);
+      }
     }
   } else {
     for (const position of open) {
       const price = lastPrice(position.security_id);
       if (price != null && position.stop_price != null && price <= position.stop_price) {
-        await flattenPosition(sessionDate, position, price, "stop");
-        notes.push(`${position.symbol} paper stop at ${price}.`);
+        if (tradingMode() === "live") {
+          const placed = await placeMarketOrder({
+            sessionDate,
+            securityId: position.security_id,
+            symbol: position.symbol,
+            side: "SELL",
+            quantity: position.quantity,
+            reason: "stop",
+            frozen,
+          });
+          await sql("delete from paper_positions where session_date = $1 and symbol = $2", [sessionDate, position.symbol]);
+          notes.push(`${position.symbol} live market sell sent, order ${placed.order_id}.`);
+        } else {
+          await flattenPosition(sessionDate, position, price, "stop");
+          notes.push(`${position.symbol} paper stop at ${price}.`);
+        }
       }
     }
 
@@ -261,28 +292,47 @@ export async function runPaperCycle(): Promise<{ note: string }> {
       const quantity = Math.floor((amount / retest.close) * 10000) / 10000;
       if (quantity <= 0) continue;
       const stop = Math.min(range.low, retest.close * 0.992);
-      await sql(
-        `insert into paper_positions (session_date, symbol, security_id, quantity, avg_price, stop_price)
-         values ($1,$2,$3,$4,$5,$6)`,
-        [sessionDate, row.symbol, row.security_id, quantity, retest.close, stop],
-      );
-      await writeFill(
-        sessionDate,
-        { symbol: row.symbol, security_id: row.security_id, quantity },
-        "BUY",
-        retest.close,
-        "opening_range_retest",
-        null,
-      );
+      if (tradingMode() === "live") {
+        const placed = await placeMarketOrder({
+          sessionDate,
+          securityId: row.security_id,
+          symbol: row.symbol,
+          side: "BUY",
+          amount,
+          quantity,
+          reason: "opening_range_retest",
+          frozen,
+        });
+        await sql(
+          `insert into paper_positions (session_date, symbol, security_id, quantity, avg_price, stop_price)
+           values ($1,$2,$3,$4,$5,$6)`,
+          [sessionDate, row.symbol, row.security_id, quantity, retest.close, stop],
+        );
+        notes.push(`${row.symbol} live market buy sent, order ${placed.order_id}.`);
+      } else {
+        await sql(
+          `insert into paper_positions (session_date, symbol, security_id, quantity, avg_price, stop_price)
+           values ($1,$2,$3,$4,$5,$6)`,
+          [sessionDate, row.symbol, row.security_id, quantity, retest.close, stop],
+        );
+        await writeFill(
+          sessionDate,
+          { symbol: row.symbol, security_id: row.security_id, quantity },
+          "BUY",
+          retest.close,
+          "opening_range_retest",
+          null,
+        );
+        notes.push(`${row.symbol} paper buy at ${retest.close}.`);
+      }
       held.add(row.symbol);
       slots -= 1;
-      notes.push(`${row.symbol} paper buy at ${retest.close}.`);
     }
   }
 
   if (notes.length === 0) {
     notes.push(
-      `Paper cycle stored ${snapshots.length} quotes and rebuilt candles. No new paper fill. Opening-range entries need the 9:30–9:45 New York bars.`,
+      `Mode ${tradingMode()}. Stored ${snapshots.length} quotes and rebuilt candles. No new fill. Opening-range entries need the 9:30–9:45 New York bars.`,
     );
   }
   const note = notes.join(" ");

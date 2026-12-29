@@ -65,6 +65,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
   const [reportRows, setReportRows] = useState<ReportRow[]>([]);
   const [reportNote, setReportNote] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
+  const [tradingModeLabel, setTradingModeLabel] = useState("paper");
   const [paperNote, setPaperNote] = useState<string | null>(null);
   const [paperBusy, setPaperBusy] = useState(false);
   const [paperCash, setPaperCash] = useState<number | null>(null);
@@ -104,6 +105,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
   }
 
   function applyPaper(data: {
+    trading_mode?: string;
     paper_cash?: number;
     realized_pnl?: number;
     fills?: { symbol: string; side: string; quantity: number; price: number; realized_pnl: number | null; reason: string }[];
@@ -111,6 +113,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
     last_cycle?: { note?: string } | null;
     cycle?: { note?: string };
   }) {
+    setTradingModeLabel(data.trading_mode === "live" ? "live" : "paper");
     setPaperCash(data.paper_cash ?? null);
     setPaperPnl(data.realized_pnl ?? null);
     setPaperFills(data.fills ?? []);
@@ -641,7 +644,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
             <CardHeader>
               <CardTitle>Paper day</CardTitle>
               <CardDescription>
-                Each cycle stores the quote fields INDmoney returns, builds 5-minute candles from those snapshots, and records dummy buys and sells. No live order is sent. Shorts are ignored. Frozen holdings and the blocklist stay out.
+                Each cycle stores the quote fields INDmoney returns, builds 5-minute candles from those snapshots, and buys or sells. Paper mode records dummy fills. Live mode sends market orders only when TRADING_MODE=live and LIVE_TRADING=1. Shorts are ignored. Frozen holdings and the blocklist stay out.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -654,7 +657,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
                 </Button>
               </div>
               <p className="text-sm text-muted-foreground">
-                Paper cash {money(paperCash)} · Realized P&L {money(paperPnl)}
+                Mode {tradingModeLabel} · Paper cash {money(paperCash)} · Realized P&L {money(paperPnl)}
               </p>
               {paperNote ? <p className="text-sm">{paperNote}</p> : null}
               {paperPositions.length ? (
