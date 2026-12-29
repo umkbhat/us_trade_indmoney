@@ -114,9 +114,16 @@ export async function rebuildBars(sessionDate: string, securityId: string): Prom
   const bars: CandleBar[] = [];
   let previousVolume: number | null = null;
   for (const [start, group] of groups) {
+    const firstVolume = group.volumes[0] ?? null;
     const lastVolume = group.volumes.at(-1) ?? null;
     const barVolume =
-      lastVolume == null ? null : previousVolume == null ? 0 : Math.max(0, lastVolume - previousVolume);
+      lastVolume == null
+        ? null
+        : previousVolume == null
+          ? firstVolume == null
+            ? null
+            : Math.max(0, lastVolume - firstVolume)
+          : Math.max(0, lastVolume - previousVolume);
     if (lastVolume != null) previousVolume = lastVolume;
     const bar: CandleBar = {
       security_id: securityId,

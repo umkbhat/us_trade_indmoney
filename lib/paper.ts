@@ -16,8 +16,11 @@ import { tradingMode } from "@/lib/trading-mode";
 const PAPER_CASH = 1000;
 const MAX_POSITIONS = 3;
 const MAX_ORDER = 200;
-const WATCH_CAP = 25;
-const CANDIDATE_CAP = 150;
+const LIQUID_CAP = 150;
+const MIN_PRICE = 5;
+const MIN_VOLUME = 500000;
+const MIN_RANGE = 0.002;
+const MAX_SPREAD = 0.005;
 
 type PaperFill = {
   symbol: string;
@@ -46,16 +49,29 @@ function quoteNumber(raw: Record<string, unknown>, key: string): number | null {
   return null;
 }
 
-function openingRange(bars: CandleBar[]): { high: number; low: number } | null {
+function isCommonStock(symbol: string, name: string): boolean {
+  const upper = symbol.toUpperCase();
+  if (!/^[A-Z]{1,5}$/.test(upper)) return false;
+  return !/(PREFERRED|PREFERENCE|WARRANT|\bUNITS?\b)/.test(name.toUpperCase());
+}
+
+function openingRange(bars: CandleBar[]): { high: number; low: number; avgVolume: number | null } | null {
   const range = bars.filter((bar) => {
     const minutes = newYorkMinutes(new Date(bar.bar_start));
     return minutes >= 9 * 60 + 30 && minutes < 9 * 60 + 45;
   });
   if (range.length < 3) return null;
+  const volumes = range.map((bar) => bar.volume).filter((volume): volume is number => volume != null && volume > 0);
   return {
     high: Math.max(...range.map((bar) => bar.high)),
     low: Math.min(...range.map((bar) => bar.low)),
+    avgVolume: volumes.length === range.length ? volumes.reduce((sum, volume) => sum + volume, 0) / volumes.length : null,
   };
+}
+
+function spreadOk(bid: number | null, ask: number | null, price: number): boolean {
+  if (bid == null || ask == null || price <= 0 || ask < bid) return false;
+  return (ask - bid) / price <= MAX_SPREAD;
 }
 
 async function paperCash(sessionDate: string): Promise<number> {
@@ -181,15 +197,15 @@ export async function runPaperCycle(): Promise<{ note: string }> {
       row.region.toUpperCase() === "US" &&
       row.instrument_type.toUpperCase() === "STOCK" &&
       row.is_tradable &&
+      isCommonStock(row.symbol, row.name) &&
       !frozen.has(row.symbol.toUpperCase()) &&
       !isComplianceBlocked(row.symbol),
   );
-  const candidates = instruments.slice(0, CANDIDATE_CAP);
-  const ids = [...new Set([...candidates.map((row) => row.security_id), ...open.map((row) => row.security_id)])];
+  const ids = [...new Set([...instruments.map((row) => row.security_id), ...open.map((row) => row.security_id)])];
   const quotes = await getFullQuotes(ids);
-  const byId = new Map(candidates.map((row) => [row.security_id, row]));
+  const byId = new Map(instruments.map((row) => [row.security_id, row]));
 
-  const snapshots = Object.entries(quotes).flatMap(([securityId, raw]) => {
+  const quoted = Object.entries(quotes).flatMap(([securityId, raw]) => {
     const instrument = byId.get(securityId);
     const symbol = String(raw.symbol || instrument?.symbol || "").toUpperCase();
     if (!symbol) return [];
@@ -207,12 +223,16 @@ export async function runPaperCycle(): Promise<{ note: string }> {
       session: String(raw.session || session),
     }];
   });
-  await storeSnapshots(sessionDate, snapshots);
-
-  const watched = snapshots
-    .filter((row) => (row.live_price ?? 0) >= 5 && (row.volume ?? 0) >= 500000)
+  const openIds = new Set(open.map((row) => row.security_id));
+  const watched = quoted
+    .filter((row) => (row.live_price ?? 0) >= MIN_PRICE && (row.volume ?? 0) >= MIN_VOLUME)
     .sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0))
-    .slice(0, WATCH_CAP);
+    .slice(0, LIQUID_CAP);
+  const snapshots = [
+    ...watched,
+    ...quoted.filter((row) => openIds.has(row.security_id) && !watched.some((item) => item.security_id === row.security_id)),
+  ];
+  await storeSnapshots(sessionDate, snapshots);
   const watchIds = new Set([...watched.map((row) => row.security_id), ...open.map((row) => row.security_id)]);
 
   const barsById = new Map<string, CandleBar[]>();
@@ -290,13 +310,16 @@ export async function runPaperCycle(): Promise<{ note: string }> {
     for (const row of watched) {
       if (slots <= 0 || cash < 20) break;
       if (held.has(row.symbol) || row.live_price == null) continue;
+      if (row.day_open == null || row.live_price <= row.day_open) continue;
+      if (!spreadOk(row.bid_price, row.ask_price, row.live_price)) continue;
       const bars = barsById.get(row.security_id) ?? [];
       const range = openingRange(bars);
-      if (!range) continue;
+      if (!range || range.low <= 0 || (range.high - range.low) / range.low < MIN_RANGE) continue;
       const later = bars.filter((bar) => newYorkMinutes(new Date(bar.bar_start)) >= 9 * 60 + 45);
       const breakBar = later.find((bar) => {
         const lift = (bar.close - range.high) / range.high;
-        return lift >= 0.0015 && lift <= 0.006;
+        const volumeOk = range.avgVolume != null && bar.volume != null && bar.volume > range.avgVolume;
+        return lift >= 0.0015 && lift <= 0.006 && volumeOk;
       });
       if (!breakBar) continue;
       const retest = later.find(
@@ -343,7 +366,7 @@ export async function runPaperCycle(): Promise<{ note: string }> {
 
   if (notes.length === 0) {
     notes.push(
-      `Mode ${tradingMode()}. Stored ${snapshots.length} quotes and rebuilt candles. No new fill. Opening-range entries need the 9:30–9:45 New York bars.`,
+      `Mode ${tradingMode()}. Quoted liquid common stocks, stored ${snapshots.length} quotes, and rebuilt candles for that list. No new fill.`,
     );
   }
   const note = notes.join(" ");
