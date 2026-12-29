@@ -6,6 +6,7 @@ import {
   totpReady,
 } from "@/lib/credentials";
 import { sql } from "@/lib/db";
+import { writeLocalAccessToken } from "@/lib/local-env";
 import { generateTotp } from "@/lib/totp";
 
 type StoredToken = {
@@ -140,6 +141,7 @@ export async function refreshAccessToken(): Promise<string> {
   remember(payload.token, expiresAt);
   memory.indmoneyRefreshAt = Date.now();
   await writeStoredToken(payload.token, expiresAt);
+  await writeLocalAccessToken(payload.token).catch(() => undefined);
   return payload.token;
 }
 

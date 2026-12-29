@@ -1,6 +1,38 @@
 import { readdir, readFile } from "node:fs/promises";
 import pg from "pg";
 
+async function loadEnvFile(name, overwrite) {
+  let text = "";
+  try {
+    text = await readFile(name, "utf8");
+  } catch {
+    return;
+  }
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq < 1) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let value = trimmed.slice(eq + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    if (overwrite || process.env[key] == null || process.env[key] === "") {
+      process.env[key] = value;
+    }
+  }
+}
+
+// The host build already receives DATABASE_URL. Local migrate reads .env itself.
+if (process.env.npm_lifecycle_event !== "build") {
+  await loadEnvFile(".env", false);
+  await loadEnvFile(".env.local", true);
+}
+
 const url = process.env.DATABASE_URL?.trim() ?? "";
 const files = (await readdir("migrations").catch(() => []))
   .filter((file) => file.endsWith(".sql"))

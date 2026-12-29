@@ -1,17 +1,20 @@
 # Local setup
 
-This desk runs on your machine with Node.js. Live INDmoney data needs server secrets. Transaction history is stored in Postgres when `DATABASE_URL` is set. If that variable is omitted, local runs use the built-in `.pglite` database.
+This desk runs on your machine with Node.js. Live INDmoney data needs the values in `.env`. Transaction history is stored in Postgres when `DATABASE_URL` is set.
+
+Clone the project from `https://github.com/umkbhat/us_trade_indmoney` into the folder you use for local runs.
 
 ## Requirements
 
 - Node.js 20 or later
 - npm
-- Optional: a local Postgres database
+- A local Postgres database
 
 ## Install and start
 
 ```bash
 npm install
+node scripts/migrate.mjs
 npm run dev -- -H 127.0.0.1 -p 43127
 ```
 
@@ -19,14 +22,15 @@ Open `http://127.0.0.1:43127`.
 
 ## Environment file
 
-Create `.env.local` in the project root. Next.js loads it automatically. Do not commit this file, and do not prefix any name with `NEXT_PUBLIC_`.
+Create `.env` in the project root. Next.js loads it automatically. The migrate script loads it too. Do not commit this file, and do not prefix any name with `NEXT_PUBLIC_`.
 
 ```bash
 IND_MONEY_ACCESS_TOKEN=
 IND_MONEY_CLIENT_ID=
 IND_MONEY_MPIN=
 IND_MONEY_TOTP_SECRET=
-DATABASE_URL=postgres://USER:PASSWORD@127.0.0.1:5432/us_session_desk
+DATABASE_URL=postgres://USER:PASSWORD@127.0.0.1:5432/us_trading
+LIVE_TRADING=
 ```
 
 | Variable | Required | Purpose |
@@ -35,17 +39,17 @@ DATABASE_URL=postgres://USER:PASSWORD@127.0.0.1:5432/us_session_desk
 | `IND_MONEY_CLIENT_ID` | For daily token refresh | Client ID shown on the Access Tokens page after TOTP setup. Sent as `x-api-key`. |
 | `IND_MONEY_MPIN` | For daily token refresh | INDmoney account MPIN. |
 | `IND_MONEY_TOTP_SECRET` | For daily token refresh | Authenticator setup key, not the 6-digit code. |
-| `DATABASE_URL` | For local Postgres | Postgres connection string. Omit it to use `.pglite`. |
+| `DATABASE_URL` | For local Postgres | Postgres connection string for the `us_trading` database. |
 | `LIVE_TRADING` | No | Leave unset. Live order placement stays off. |
 
-Without a usable access token, the desk shows labeled sample data.
+Fill Client ID, MPIN, and the TOTP secret before the first live read. The access token can start empty. When those three values are set, a failed or expired token makes the desk generate a new one and write `IND_MONEY_ACCESS_TOKEN` back into `.env`. The new token is not printed.
+
+Without a usable access token and without those three refresh values, the desk shows labeled sample data.
 
 ## Local Postgres
 
-Yes. The app can use your local Postgres.
-
-1. Create an empty database, for example `us_session_desk`.
-2. Set `DATABASE_URL` in `.env.local`.
+1. Create the database `us_trading` if it does not already exist.
+2. Set `DATABASE_URL` in `.env`.
 3. Create the tables:
 
 ```bash
