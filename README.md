@@ -10,7 +10,7 @@ Local setup, including `.env` and Postgres, is in [docs/local-setup.md](docs/loc
 
 ```bash
 npm install
-npm run dev -- -H 127.0.0.1 -p 43127
+npm run dev -- -H 127.0.0.1 -p 45217
 ```
 
 Set these server secrets if you want live account data. Do not put them in source files, and do not prefix them with `NEXT_PUBLIC_`. Without a usable token, the desk shows labeled sample data.

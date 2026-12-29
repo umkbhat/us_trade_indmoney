@@ -15,10 +15,10 @@ Clone the project from `https://github.com/umkbhat/us_trade_indmoney` into the f
 ```bash
 npm install
 node scripts/migrate.mjs
-npm run dev -- -H 127.0.0.1 -p 43127
+npm run dev -- -H 127.0.0.1 -p 45217
 ```
 
-Open `http://127.0.0.1:43127`.
+Open `http://127.0.0.1:45217`. If that port is taken, pass another free port.
 
 ## Environment file
 
@@ -67,6 +67,24 @@ Tables:
 - `ledger_fills`: completed buys and sells
 - `ledger_holdings`: current holdings snapshot
 - `report_runs`: each EY report capture
+- `quote_snapshots`: each quote poll, including the day open, high, low, previous close, and volume
+- `candle_bars`: 5-minute candles built from those snapshots
+- `paper_fills` and `paper_positions`: dummy buys, sells, and profit for the New York date
+- `paper_cycles`: the note from each paper cycle
+
+## Paper day
+
+Live orders stay off. The Paper day tab records dummy buys and sells so the logic can be reviewed for one session.
+
+Keep the desk running, then in another terminal:
+
+```bash
+node scripts/paper-session.mjs
+```
+
+The script posts a paper cycle every 30 seconds to `http://127.0.0.1:45217`. Set `DESK_URL` if the desk is on another port. A cycle stores quotes, rebuilds candles, paper-buys a long opening-range retest, and paper-sells at the last price on a stop or in the last 20 minutes before the close. Shorts are not used. Frozen holdings and `UHG`, `UNH`, `BHGE`, and `BKR` are skipped.
+
+Five-minute candles exist only for the time the desk was polling. The day-level open, high, and low from the quote API are stored, and they do not recreate earlier 5-minute bars.
 
 ## What the desk does
 

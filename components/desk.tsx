@@ -65,6 +65,16 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
   const [reportRows, setReportRows] = useState<ReportRow[]>([]);
   const [reportNote, setReportNote] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
+  const [paperNote, setPaperNote] = useState<string | null>(null);
+  const [paperBusy, setPaperBusy] = useState(false);
+  const [paperCash, setPaperCash] = useState<number | null>(null);
+  const [paperPnl, setPaperPnl] = useState<number | null>(null);
+  const [paperFills, setPaperFills] = useState<
+    { symbol: string; side: string; quantity: number; price: number; realized_pnl: number | null; reason: string }[]
+  >([]);
+  const [paperPositions, setPaperPositions] = useState<
+    { symbol: string; quantity: number; avg_price: number; stop_price: number | null }[]
+  >([]);
 
   async function loadOverview() {
     setLoading(true);
@@ -90,6 +100,47 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
       setCredentials(data as CredentialStatus);
     } catch (error) {
       setRefreshNote(error instanceof Error ? error.message : "Could not read variable status.");
+    }
+  }
+
+  function applyPaper(data: {
+    paper_cash?: number;
+    realized_pnl?: number;
+    fills?: { symbol: string; side: string; quantity: number; price: number; realized_pnl: number | null; reason: string }[];
+    positions?: { symbol: string; quantity: number; avg_price: number; stop_price: number | null }[];
+    last_cycle?: { note?: string } | null;
+    cycle?: { note?: string };
+  }) {
+    setPaperCash(data.paper_cash ?? null);
+    setPaperPnl(data.realized_pnl ?? null);
+    setPaperFills(data.fills ?? []);
+    setPaperPositions(data.positions ?? []);
+    setPaperNote(data.cycle?.note ?? data.last_cycle?.note ?? "No paper cycle has run yet.");
+  }
+
+  async function loadPaper() {
+    try {
+      const response = await fetch("/api/paper");
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not read the paper book.");
+      applyPaper(data);
+    } catch (error) {
+      setPaperNote(error instanceof Error ? error.message : "Could not read the paper book.");
+    }
+  }
+
+  async function runPaper() {
+    setPaperBusy(true);
+    setPaperNote(null);
+    try {
+      const response = await fetch("/api/paper", { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Paper cycle failed.");
+      applyPaper(data);
+    } catch (error) {
+      setPaperNote(error instanceof Error ? error.message : "Paper cycle failed.");
+    } finally {
+      setPaperBusy(false);
     }
   }
 
@@ -267,6 +318,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
           <TabsTrigger value="capacity">Capacity</TabsTrigger>
           <TabsTrigger value="variables">Variables</TabsTrigger>
           <TabsTrigger value="report">EY report</TabsTrigger>
+          <TabsTrigger value="paper">Paper day</TabsTrigger>
         </TabsList>
 
         <TabsContent value="holdings" className="mt-4">
@@ -580,6 +632,83 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
                   Token generation stays off until Client ID, MPIN, and TOTP secret are all set.
                 </p>
               ) : null}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="paper" className="mt-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>Paper day</CardTitle>
+              <CardDescription>
+                Each cycle stores the quote fields INDmoney returns, builds 5-minute candles from those snapshots, and records dummy buys and sells. No live order is sent. Shorts are ignored. Frozen holdings and the blocklist stay out.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={() => void runPaper()} disabled={paperBusy}>
+                  {paperBusy ? "Running…" : "Run paper cycle"}
+                </Button>
+                <Button variant="outline" onClick={() => void loadPaper()}>
+                  Load paper book
+                </Button>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                Paper cash {money(paperCash)} · Realized P&L {money(paperPnl)}
+              </p>
+              {paperNote ? <p className="text-sm">{paperNote}</p> : null}
+              {paperPositions.length ? (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Open symbol</TableHead>
+                      <TableHead>Qty</TableHead>
+                      <TableHead>Avg</TableHead>
+                      <TableHead>Stop</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {paperPositions.map((row) => (
+                      <TableRow key={row.symbol}>
+                        <TableCell>{row.symbol}</TableCell>
+                        <TableCell>{row.quantity}</TableCell>
+                        <TableCell>{money(row.avg_price)}</TableCell>
+                        <TableCell>{money(row.stop_price)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              ) : (
+                <p className="text-sm text-muted-foreground">No open paper positions.</p>
+              )}
+              {paperFills.length ? (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Symbol</TableHead>
+                      <TableHead>Side</TableHead>
+                      <TableHead>Qty</TableHead>
+                      <TableHead>Price</TableHead>
+                      <TableHead>P&L</TableHead>
+                      <TableHead>Reason</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {paperFills.map((row, index) => (
+                      <TableRow key={`${row.symbol}-${row.side}-${index}`}>
+                        <TableCell>{row.symbol}</TableCell>
+                        <TableCell>{row.side}</TableCell>
+                        <TableCell>{row.quantity}</TableCell>
+                        <TableCell>{money(row.price)}</TableCell>
+                        <TableCell className={tone(row.realized_pnl)}>{money(row.realized_pnl)}</TableCell>
+                        <TableCell>{row.reason}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              ) : (
+                <p className="text-sm text-muted-foreground">No paper fills stored for this New York date.</p>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
