@@ -6,9 +6,10 @@ import {
   getFullQuotes,
   getInstruments,
   getMarketStatus,
+  getWallet,
   hasLiveToken,
 } from "@/lib/indmoney";
-import { placeMarketOrder } from "@/lib/live-orders";
+import { hasPendingSell, liveSymbols, placeMarketOrder, syncLiveOrders } from "@/lib/live-orders";
 import { isComplianceBlocked } from "@/lib/restrictions";
 import { tradingMode } from "@/lib/trading-mode";
 
@@ -147,6 +148,10 @@ export async function runPaperCycle(): Promise<{ note: string }> {
   const session = market?.session ?? "CLOSED";
   const notes: string[] = [];
 
+  if (tradingMode() === "live") {
+    notes.push(...(await syncLiveOrders(sessionDate)));
+  }
+
   const positions = await sql<PaperPosition>(
     `select symbol, security_id, quantity, avg_price, stop_price
      from paper_positions where session_date = $1`,
@@ -164,7 +169,7 @@ export async function runPaperCycle(): Promise<{ note: string }> {
   const flattenWindow = closeAt > 0 && nowSec >= closeAt - 20 * 60;
 
   if (session !== "REGULAR" && open.length === 0) {
-    const note = `Mode ${tradingMode()}. No trade. US session is ${session}.`;
+    const note = [...notes, `Mode ${tradingMode()}. No trade. US session is ${session}.`].join(" ");
     await sql("insert into paper_cycles (session_date, session, note) values ($1,$2,$3)", [sessionDate, session, note]);
     return { note };
   }
@@ -225,6 +230,10 @@ export async function runPaperCycle(): Promise<{ note: string }> {
         continue;
       }
       if (tradingMode() === "live") {
+        if (await hasPendingSell(sessionDate, position.symbol)) {
+          notes.push(`${position.symbol} live sell is still open.`);
+          continue;
+        }
         const placed = await placeMarketOrder({
           sessionDate,
           securityId: position.security_id,
@@ -234,7 +243,6 @@ export async function runPaperCycle(): Promise<{ note: string }> {
           reason: "flatten",
           frozen,
         });
-        await sql("delete from paper_positions where session_date = $1 and symbol = $2", [sessionDate, position.symbol]);
         notes.push(`${position.symbol} live market sell sent, order ${placed.order_id}.`);
       } else {
         await flattenPosition(sessionDate, position, price, "flatten");
@@ -246,6 +254,10 @@ export async function runPaperCycle(): Promise<{ note: string }> {
       const price = lastPrice(position.security_id);
       if (price != null && position.stop_price != null && price <= position.stop_price) {
         if (tradingMode() === "live") {
+          if (await hasPendingSell(sessionDate, position.symbol)) {
+            notes.push(`${position.symbol} live sell is still open.`);
+            continue;
+          }
           const placed = await placeMarketOrder({
             sessionDate,
             securityId: position.security_id,
@@ -255,7 +267,6 @@ export async function runPaperCycle(): Promise<{ note: string }> {
             reason: "stop",
             frozen,
           });
-          await sql("delete from paper_positions where session_date = $1 and symbol = $2", [sessionDate, position.symbol]);
           notes.push(`${position.symbol} live market sell sent, order ${placed.order_id}.`);
         } else {
           await flattenPosition(sessionDate, position, price, "stop");
@@ -270,7 +281,11 @@ export async function runPaperCycle(): Promise<{ note: string }> {
     );
     let slots = MAX_POSITIONS - stillOpen.length;
     const held = new Set(stillOpen.map((row) => row.symbol));
-    const cash = await paperCash(sessionDate);
+    if (tradingMode() === "live") {
+      for (const symbol of await liveSymbols(sessionDate)) held.add(symbol);
+    }
+    const wallet = tradingMode() === "live" ? await getWallet() : null;
+    const cash = tradingMode() === "live" ? (wallet?.trading_balance ?? 0) : await paperCash(sessionDate);
 
     for (const row of watched) {
       if (slots <= 0 || cash < 20) break;
@@ -300,14 +315,10 @@ export async function runPaperCycle(): Promise<{ note: string }> {
           side: "BUY",
           amount,
           quantity,
+          stopPrice: stop,
           reason: "opening_range_retest",
           frozen,
         });
-        await sql(
-          `insert into paper_positions (session_date, symbol, security_id, quantity, avg_price, stop_price)
-           values ($1,$2,$3,$4,$5,$6)`,
-          [sessionDate, row.symbol, row.security_id, quantity, retest.close, stop],
-        );
         notes.push(`${row.symbol} live market buy sent, order ${placed.order_id}.`);
       } else {
         await sql(

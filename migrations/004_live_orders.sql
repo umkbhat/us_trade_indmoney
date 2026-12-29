@@ -10,6 +10,7 @@ create table if not exists bot_orders (
   quantity numeric,
   filled_quantity numeric,
   avg_price numeric,
+  stop_price numeric,
   reason text not null,
   created_at timestamptz not null default now()
 );
