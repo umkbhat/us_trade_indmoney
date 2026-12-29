@@ -15,7 +15,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ScanChecks, type ScanCheck } from "@/components/scan-checks";
+import { ScanChecks, type ScanCheck, type StockTrail } from "@/components/scan-checks";
 import { recommendPlan, roundTripCost, type PlanId } from "@/lib/costs";
 import type { CredentialStatus, Overview, Quote, ReportRow, ScreenResult } from "@/lib/types";
 
@@ -78,6 +78,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
     { symbol: string; quantity: number; avg_price: number; stop_price: number | null }[]
   >([]);
   const [paperChecks, setPaperChecks] = useState<ScanCheck[]>([]);
+  const [stockTrails, setStockTrails] = useState<StockTrail[]>([]);
 
   async function loadOverview() {
     setLoading(true);
@@ -115,6 +116,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
     last_cycle?: { note?: string } | null;
     cycle?: { note?: string };
     checks?: ScanCheck[];
+    stock_trails?: StockTrail[];
   }) {
     setTradingModeLabel(data.trading_mode === "live" ? "live" : "paper");
     setPaperCash(data.paper_cash ?? null);
@@ -123,6 +125,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
     setPaperPositions(data.positions ?? []);
     setPaperNote(data.cycle?.note ?? data.last_cycle?.note ?? "No paper cycle has run yet.");
     setPaperChecks(data.checks ?? []);
+    setStockTrails(data.stock_trails ?? []);
   }
 
   useEffect(() => {
@@ -688,7 +691,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
                 Mode {tradingModeLabel} · Paper cash {money(paperCash)} · Realized P&L {money(paperPnl)}
               </p>
               {paperNote ? <p className="text-sm">{paperNote}</p> : null}
-              <ScanChecks checks={paperChecks} />
+              <ScanChecks checks={paperChecks} trails={stockTrails} />
               {paperPositions.length ? (
                 <Table>
                   <TableHeader>

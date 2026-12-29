@@ -27,6 +27,25 @@ export type ScanCheck = {
   rows: ScanRow[];
 };
 
+export type StockTrailPoint = {
+  ran_at: string;
+  mode: string;
+  status: ScanRow["status"];
+  rank: number;
+  last: number | null;
+  vs_high_pct: number | null;
+  reason: string;
+};
+
+export type StockTrail = {
+  symbol: string;
+  scans: number;
+  latest_status: ScanRow["status"];
+  best_status: ScanRow["status"];
+  latest_vs_high_pct: number | null;
+  points: StockTrailPoint[];
+};
+
 type QuoteView = {
   symbol: string;
   live_price: number | null;
@@ -146,6 +165,65 @@ export async function saveScanCheck(
      values ($1,$2,$3,$4,$5::jsonb)`,
     [sessionDate, mode, session, note, JSON.stringify(rows)],
   );
+}
+
+const STATUS_RANK: Record<ScanRow["status"], number> = {
+  ready: 0,
+  waiting_retest: 1,
+  near_break: 2,
+  blocked: 3,
+  incomplete: 4,
+};
+
+export async function readStockTrails(sessionDate: string): Promise<StockTrail[]> {
+  const checks = await sql<{
+    ran_at: string | Date;
+    mode: string;
+    rows: ScanRow[] | string;
+  }>(
+    `select ran_at, mode, rows
+     from scan_checks where session_date = $1
+     order by ran_at desc, id desc`,
+    [sessionDate],
+  );
+  const trails = new Map<string, StockTrail>();
+  for (const check of checks) {
+    const rows = typeof check.rows === "string" ? (JSON.parse(check.rows) as ScanRow[]) : check.rows;
+    const ranAt = new Date(check.ran_at).toISOString();
+    for (const row of rows) {
+      const point: StockTrailPoint = {
+        ran_at: ranAt,
+        mode: check.mode,
+        status: row.status,
+        rank: row.rank,
+        last: row.last,
+        vs_high_pct: row.vs_high_pct,
+        reason: row.reason,
+      };
+      const existing = trails.get(row.symbol);
+      if (!existing) {
+        trails.set(row.symbol, {
+          symbol: row.symbol,
+          scans: 1,
+          latest_status: row.status,
+          best_status: row.status,
+          latest_vs_high_pct: row.vs_high_pct,
+          points: [point],
+        });
+        continue;
+      }
+      existing.scans += 1;
+      if (STATUS_RANK[row.status] < STATUS_RANK[existing.best_status]) existing.best_status = row.status;
+      if (existing.points.length < 40) existing.points.push(point);
+    }
+  }
+  return [...trails.values()].sort((a, b) => {
+    const status = STATUS_RANK[a.latest_status] - STATUS_RANK[b.latest_status];
+    if (status !== 0) return status;
+    const aGap = a.latest_vs_high_pct == null ? 99 : Math.abs(a.latest_vs_high_pct - 0.15);
+    const bGap = b.latest_vs_high_pct == null ? 99 : Math.abs(b.latest_vs_high_pct - 0.15);
+    return aGap - bGap;
+  });
 }
 
 export async function readScanChecks(sessionDate: string): Promise<ScanCheck[]> {

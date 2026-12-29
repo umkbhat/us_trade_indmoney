@@ -11,7 +11,7 @@ import {
 } from "@/lib/indmoney";
 import { hasPendingSell, liveSymbols, placeMarketOrder, syncLiveOrders } from "@/lib/live-orders";
 import { isComplianceBlocked } from "@/lib/restrictions";
-import { analyzeSymbol, rankScanRows, readScanChecks, saveScanCheck } from "@/lib/scan-check";
+import { analyzeSymbol, rankScanRows, readScanChecks, readStockTrails, saveScanCheck } from "@/lib/scan-check";
 import { tradingMode } from "@/lib/trading-mode";
 
 const PAPER_CASH = 1000;
@@ -154,6 +154,7 @@ export async function readPaperBook(symbol?: string) {
     bars: bars.slice(-80),
     last_cycle: cycles[0] ?? null,
     checks: await readScanChecks(sessionDate),
+    stock_trails: await readStockTrails(sessionDate),
   };
 }
 

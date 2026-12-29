@@ -33,6 +33,23 @@ export type ScanCheck = {
   rows: ScanRow[];
 };
 
+export type StockTrail = {
+  symbol: string;
+  scans: number;
+  latest_status: ScanRow["status"];
+  best_status: ScanRow["status"];
+  latest_vs_high_pct: number | null;
+  points: {
+    ran_at: string;
+    mode: string;
+    status: ScanRow["status"];
+    rank: number;
+    last: number | null;
+    vs_high_pct: number | null;
+    reason: string;
+  }[];
+};
+
 function istTime(value: string) {
   return new Date(value).toLocaleString("en-IN", {
     timeZone: "Asia/Kolkata",
@@ -155,7 +172,81 @@ function CheckCard({ check, open }: { check: ScanCheck; open: boolean }) {
   );
 }
 
-export function ScanChecks({ checks }: { checks: ScanCheck[] }) {
+function StockHistory({ trails }: { trails: StockTrail[] }) {
+  const [selected, setSelected] = useState(trails[0]?.symbol ?? "");
+  const active = trails.find((trail) => trail.symbol === selected) ?? trails[0];
+  if (!active) {
+    return <p className="text-sm text-muted-foreground">No stock history yet.</p>;
+  }
+  return (
+    <div className="space-y-3">
+      <div>
+        <p className="text-sm font-medium">Stock history across scans</p>
+        <p className="text-xs text-muted-foreground">
+          Each stock links to every scan that ranked it. Newest scan is on top.
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {trails.slice(0, 20).map((trail) => (
+          <button
+            key={trail.symbol}
+            type="button"
+            onClick={() => setSelected(trail.symbol)}
+            className={`rounded-full border px-2.5 py-1 text-xs ${
+              trail.symbol === active.symbol ? "border-sky-400 bg-sky-500/15 text-sky-200" : "border-border text-muted-foreground"
+            }`}
+          >
+            {trail.symbol}
+          </button>
+        ))}
+      </div>
+      <div className="rounded-xl border border-border px-4 py-3">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <p className="text-sm font-medium">{active.symbol}</p>
+          <span className={`rounded-full px-2 py-0.5 text-xs ${statusClass(active.latest_status)}`}>
+            {statusLabel(active.latest_status)}
+          </span>
+          <Badge variant="outline">{active.scans} scans</Badge>
+          <Badge variant="secondary">Best {statusLabel(active.best_status)}</Badge>
+        </div>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Scan time</TableHead>
+              <TableHead>Mode</TableHead>
+              <TableHead>Rank</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Last</TableHead>
+              <TableHead>Vs high</TableHead>
+              <TableHead>Why</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {active.points.map((point) => (
+              <TableRow key={`${active.symbol}-${point.ran_at}`}>
+                <TableCell>{istTime(point.ran_at)} IST</TableCell>
+                <TableCell>{point.mode}</TableCell>
+                <TableCell>{point.rank}</TableCell>
+                <TableCell>
+                  <span className={`rounded-full px-2 py-0.5 text-xs ${statusClass(point.status)}`}>
+                    {statusLabel(point.status)}
+                  </span>
+                </TableCell>
+                <TableCell>{money(point.last)}</TableCell>
+                <TableCell>
+                  {point.vs_high_pct == null ? "—" : `${point.vs_high_pct > 0 ? "+" : ""}${point.vs_high_pct.toFixed(2)}%`}
+                </TableCell>
+                <TableCell className="max-w-xs text-xs text-muted-foreground">{point.reason}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    </div>
+  );
+}
+
+export function ScanChecks({ checks, trails }: { checks: ScanCheck[]; trails: StockTrail[] }) {
   if (checks.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
@@ -164,17 +255,20 @@ export function ScanChecks({ checks }: { checks: ScanCheck[] }) {
     );
   }
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <p className="text-sm font-medium">Candle checks</p>
-          <p className="text-xs text-muted-foreground">Newest check is on top. Each check ranks names by how close they are to a buy.</p>
+    <div className="space-y-6">
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <p className="text-sm font-medium">Candle checks</p>
+            <p className="text-xs text-muted-foreground">Newest check is on top. Each check ranks names by how close they are to a buy.</p>
+          </div>
+          <Badge variant="outline">{checks.length} stored</Badge>
         </div>
-        <Badge variant="outline">{checks.length} stored</Badge>
+        {checks.map((check, index) => (
+          <CheckCard key={check.id} check={check} open={index === 0} />
+        ))}
       </div>
-      {checks.map((check, index) => (
-        <CheckCard key={check.id} check={check} open={index === 0} />
-      ))}
+      <StockHistory trails={trails} />
     </div>
   );
 }
