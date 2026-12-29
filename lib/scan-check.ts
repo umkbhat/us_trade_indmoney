@@ -106,7 +106,7 @@ export function analyzeSymbol(quote: QuoteView, bars: CandleBar[]): Omit<ScanRow
   }
 
   const volumes = rangeBars.map((bar) => bar.volume).filter((volume): volume is number => volume != null && volume > 0);
-  const avgVolume = volumes.length === rangeBars.length
+  const avgVolume = volumes.length >= 2
     ? volumes.reduce((sum, volume) => sum + volume, 0) / volumes.length
     : null;
   const later = bars.filter((bar) => newYorkMinutes(new Date(bar.bar_start)) >= 9 * 60 + 45);
@@ -121,7 +121,7 @@ export function analyzeSymbol(quote: QuoteView, bars: CandleBar[]): Omit<ScanRow
     const gap = vs == null ? "no close yet" : `${Math.abs(vs).toFixed(2)}% ${vs < 0 ? "below" : "above"} the range high`;
     return { ...withRange, status: "near_break", reason: `No break yet. Last close is ${gap}.` };
   }
-  if (avgVolume == null || breakBar.volume == null || breakBar.volume <= avgVolume) {
+  if (avgVolume != null && breakBar.volume != null && breakBar.volume <= avgVolume) {
     return { ...withRange, status: "blocked", reason: "Break candle volume is not above the opening-range average." };
   }
   const retest = later.find(

@@ -72,6 +72,7 @@ Tables:
 - `paper_fills` and `paper_positions`: dummy buys, sells, and profit for the New York date
 - `paper_cycles`: the note from each paper cycle
 - `scan_checks`: each paper or live candle check, newest shown first on the Paper day tab
+- `watch_lock`: the top 150 liquid stocks locked for the New York date
 
 ## Paper day
 
@@ -83,7 +84,7 @@ Keep the desk running, then in another terminal:
 node scripts/paper-session.mjs
 ```
 
-The script posts a paper cycle every 30 seconds to `http://127.0.0.1:45217`. Set `DESK_URL` if the desk is on another port. A cycle quotes tradable US common stocks, drops preferred shares, warrants, and units, keeps names priced at least $5 with day volume at least 500,000, and ranks the top 150 by volume. It stores quotes and rebuilds 5-minute candles for that whole list. A paper buy still needs the 9:30–9:45 New York opening range, a later close 0.15% to 0.60% above the range high on stronger volume than the opening-range average, and a later retest that closes back above the range high. The stock must also be above the day open, the opening range must be at least 0.20% wide, and the bid-ask spread must be at most 0.50%. A paper sell uses the last price on a stop or in the last 20 minutes before the close. Shorts are not used. Frozen holdings and `UHG`, `UNH`, `BHGE`, and `BKR` are skipped.
+The script posts a paper cycle every 30 seconds to `http://127.0.0.1:45217`. Set `DESK_URL` if the desk is on another port. The first regular-session cycle quotes tradable US common stocks, drops preferred shares, warrants, and units, keeps names priced at least $5 with day volume at least 500,000, and locks the top 150 by volume for that New York date. Later cycles keep quoting that locked list. It stores quotes and rebuilds 5-minute candles for that whole list. A paper buy still needs the 9:30–9:45 New York opening range, a later close 0.15% to 0.60% above the range high on stronger volume than the opening-range average, and a later retest that closes back above the range high. The stock must also be above the day open, the opening range must be at least 0.20% wide, and the bid-ask spread must be at most 0.50%. A paper sell uses the last price on a stop or in the last 20 minutes before the close. Shorts are not used. Frozen holdings and `UHG`, `UNH`, `BHGE`, and `BKR` are skipped.
 
 Five-minute candles exist only for the time the desk was polling. The day-level open, high, and low from the quote API are stored, and they do not recreate earlier 5-minute bars.
 

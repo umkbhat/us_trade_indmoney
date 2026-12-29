@@ -66,8 +66,28 @@ function openingRange(bars: CandleBar[]): { high: number; low: number; avgVolume
   return {
     high: Math.max(...range.map((bar) => bar.high)),
     low: Math.min(...range.map((bar) => bar.low)),
-    avgVolume: volumes.length === range.length ? volumes.reduce((sum, volume) => sum + volume, 0) / volumes.length : null,
+    avgVolume: volumes.length >= 2 ? volumes.reduce((sum, volume) => sum + volume, 0) / volumes.length : null,
   };
+}
+
+async function lockWatchList(
+  sessionDate: string,
+  ranked: { security_id: string; symbol: string }[],
+): Promise<{ security_id: string; symbol: string }[]> {
+  const existing = await sql<{ security_id: string; symbol: string }>(
+    `select security_id, symbol from watch_lock where session_date = $1 order by rank`,
+    [sessionDate],
+  );
+  if (existing.length > 0) return existing;
+  for (const [index, row] of ranked.entries()) {
+    await sql(
+      `insert into watch_lock (session_date, security_id, symbol, rank)
+       values ($1,$2,$3,$4)
+       on conflict (session_date, security_id) do nothing`,
+      [sessionDate, row.security_id, row.symbol, index + 1],
+    );
+  }
+  return ranked;
 }
 
 function spreadOk(bid: number | null, ask: number | null, price: number): boolean {
@@ -205,7 +225,14 @@ export async function runPaperCycle(): Promise<{ note: string }> {
       !frozen.has(row.symbol.toUpperCase()) &&
       !isComplianceBlocked(row.symbol),
   );
-  const ids = [...new Set([...instruments.map((row) => row.security_id), ...open.map((row) => row.security_id)])];
+  const existingLock = await sql<{ security_id: string }>(
+    "select security_id from watch_lock where session_date = $1",
+    [sessionDate],
+  );
+  const quoteIds = existingLock.length > 0
+    ? existingLock.map((row) => row.security_id)
+    : instruments.map((row) => row.security_id);
+  const ids = [...new Set([...quoteIds, ...open.map((row) => row.security_id)])];
   const quotes = await getFullQuotes(ids);
   const byId = new Map(instruments.map((row) => [row.security_id, row]));
 
@@ -228,13 +255,19 @@ export async function runPaperCycle(): Promise<{ note: string }> {
     }];
   });
   const openIds = new Set(open.map((row) => row.security_id));
-  const watched = quoted
+  const ranked = quoted
     .filter((row) => (row.live_price ?? 0) >= MIN_PRICE && (row.volume ?? 0) >= MIN_VOLUME)
     .sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0))
     .slice(0, LIQUID_CAP);
+  const locked = await lockWatchList(sessionDate, ranked);
+  const lockedIds = new Set(locked.map((row) => row.security_id));
+  const watched = locked.flatMap((lock) => {
+    const quote = quoted.find((row) => row.security_id === lock.security_id);
+    return quote ? [quote] : [];
+  });
   const snapshots = [
     ...watched,
-    ...quoted.filter((row) => openIds.has(row.security_id) && !watched.some((item) => item.security_id === row.security_id)),
+    ...quoted.filter((row) => openIds.has(row.security_id) && !lockedIds.has(row.security_id)),
   ];
   await storeSnapshots(sessionDate, snapshots);
   const watchIds = new Set([...watched.map((row) => row.security_id), ...open.map((row) => row.security_id)]);
@@ -322,7 +355,8 @@ export async function runPaperCycle(): Promise<{ note: string }> {
       const later = bars.filter((bar) => newYorkMinutes(new Date(bar.bar_start)) >= 9 * 60 + 45);
       const breakBar = later.find((bar) => {
         const lift = (bar.close - range.high) / range.high;
-        const volumeOk = range.avgVolume != null && bar.volume != null && bar.volume > range.avgVolume;
+        const volumeOk =
+          range.avgVolume == null || bar.volume == null || bar.volume > range.avgVolume;
         return lift >= 0.0015 && lift <= 0.006 && volumeOk;
       });
       if (!breakBar) continue;
