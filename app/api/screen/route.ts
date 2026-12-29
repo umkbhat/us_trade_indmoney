@@ -1,6 +1,13 @@
+import { refuseRepeat } from "@/lib/guard";
 import { screenUniverse } from "@/lib/indmoney";
+import { privateJson, requireViewer } from "@/lib/viewer";
 
 export async function GET(request: Request) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
+  const busy = refuseRepeat("screen", 20_000);
+  if (busy) return busy;
+
   const url = new URL(request.url);
   const minPrice = Number(url.searchParams.get("min_price") ?? "5");
   const minVolume = Number(url.searchParams.get("min_volume") ?? "500000");
@@ -11,9 +18,9 @@ export async function GET(request: Request) {
       min_volume: Number.isFinite(minVolume) ? minVolume : 500000,
       max_spread_pct: Number.isFinite(maxSpread) ? maxSpread : 0.4,
     });
-    return Response.json(result);
+    return privateJson(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Screen failed";
-    return Response.json({ error: message }, { status: 502 });
+    return privateJson({ error: message }, 502);
   }
 }

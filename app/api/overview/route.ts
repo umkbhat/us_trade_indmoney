@@ -1,11 +1,14 @@
 import { loadOverview } from "@/lib/indmoney";
+import { privateJson, requireViewer } from "@/lib/viewer";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   try {
     const overview = await loadOverview();
-    return Response.json(overview);
+    return privateJson(overview);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Overview failed";
-    return Response.json({ error: message }, { status: 502 });
+    return privateJson({ error: message }, 502);
   }
 }

@@ -1,8 +1,11 @@
 import { connection } from "next/server";
-import { refuseCrossSiteWrite } from "@/lib/guard";
+import { beginExclusive, endExclusive, refuseCrossSiteWrite, refuseRepeat } from "@/lib/guard";
 import { captureLedger, readReport, reportCsv } from "@/lib/ledger";
+import { privateJson, requireViewer } from "@/lib/viewer";
 
 export async function GET(request: Request) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   await connection();
   try {
     const report = await readReport();
@@ -12,25 +15,34 @@ export async function GET(request: Request) {
         headers: {
           "Content-Type": "text/csv; charset=utf-8",
           "Content-Disposition": "attachment; filename=ey-transaction-report.csv",
+          "cache-control": "private, no-store",
         },
       });
     }
-    return Response.json(report);
+    return privateJson(report);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Report read failed";
-    return Response.json({ error: message }, { status: 502 });
+    return privateJson({ error: message }, 502);
   }
 }
 
 export async function POST(request: Request) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const blocked = refuseCrossSiteWrite(request);
   if (blocked) return blocked;
+  const repeat = refuseRepeat("capture", 60_000);
+  if (repeat) return repeat;
+  const busy = beginExclusive("capture");
+  if (busy) return busy;
   try {
     const result = await captureLedger();
     const report = await readReport();
-    return Response.json({ capture: result, ...report });
+    return privateJson({ capture: result, ...report });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Capture failed";
-    return Response.json({ error: message }, { status: 502 });
+    return privateJson({ error: message }, 502);
+  } finally {
+    endExclusive("capture");
   }
 }
