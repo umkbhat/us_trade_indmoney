@@ -4,6 +4,8 @@ Review desk for INDmoney US stocks. It reads market status, wallet cash, and cur
 
 Existing US holdings are frozen: the desk can show their price and P&L, and it refuses any buy or sell on those names. `UHG`, `UNH`, `BHGE`, and `BKR` are also blocklisted for an employment restriction, so no automated transaction is allowed on those names. Live order placement is off.
 
+Local setup, including `.env.local` and Postgres, is in [docs/local-setup.md](docs/local-setup.md).
+
 ## Run locally
 
 ```bash
