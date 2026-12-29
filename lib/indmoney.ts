@@ -170,6 +170,7 @@ function parseCsv(text: string): Instrument[] {
       exchange: get("EXCHANGE"),
       region: get("REGION"),
       instrument_type: get("INSTRUMENT_TYPE"),
+      isin: get("ISIN"),
       trade_status: get("TRADE_STATUS"),
       is_tradable: truthy(get("IS_TRADABLE")),
       is_fractionable: truthy(get("IS_FRACTIONABLE")),

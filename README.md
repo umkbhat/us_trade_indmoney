@@ -20,6 +20,8 @@ Set these server secrets if you want live account data. Do not put them in sourc
 
 When Client ID, MPIN, and TOTP secret are set, the desk can generate a new access token after the daily 07:00 IST expiry. The Variables tab shows only whether each secret is set.
 
+The EY report tab captures the current day’s US and Indian orders, fills, and holdings into Postgres and can download a CSV. GIS ID is left blank for lookup in EY GIS. Existing holdings have no acquisition date in the portfolio API.
+
 ## What it does not do
 
 - It does not sell or add to current holdings.

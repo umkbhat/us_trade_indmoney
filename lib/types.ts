@@ -43,11 +43,27 @@ export type Instrument = {
   exchange: string;
   region: string;
   instrument_type: string;
+  isin: string;
   trade_status: string;
   is_tradable: boolean;
   is_fractionable: boolean;
   ext_hours_eligible: boolean;
   tick_size: number;
+};
+
+export type ReportRow = {
+  market: string;
+  gis_id: string;
+  issuer_name: string;
+  issue_name: string;
+  security_code: string;
+  symbol: string;
+  side: string;
+  quantity: number | null;
+  date_acquired: string | null;
+  disposal_date: string | null;
+  source: string;
+  note: string;
 };
 
 export type Quote = {

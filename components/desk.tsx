@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { recommendPlan, roundTripCost, type PlanId } from "@/lib/costs";
-import type { CredentialStatus, Overview, Quote, ScreenResult } from "@/lib/types";
+import type { CredentialStatus, Overview, Quote, ReportRow, ScreenResult } from "@/lib/types";
 
 function money(value: number | null | undefined, digits = 2) {
   if (value == null || Number.isNaN(value)) return "—";
@@ -62,6 +62,9 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
   );
   const [refreshNote, setRefreshNote] = useState<string | null>(null);
   const [refreshingToken, setRefreshingToken] = useState(false);
+  const [reportRows, setReportRows] = useState<ReportRow[]>([]);
+  const [reportNote, setReportNote] = useState<string | null>(null);
+  const [capturing, setCapturing] = useState(false);
 
   async function loadOverview() {
     setLoading(true);
@@ -87,6 +90,34 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
       setCredentials(data as CredentialStatus);
     } catch (error) {
       setRefreshNote(error instanceof Error ? error.message : "Could not read variable status.");
+    }
+  }
+
+  async function loadReport() {
+    try {
+      const response = await fetch("/api/report");
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not read the report.");
+      setReportRows((data.rows ?? []) as ReportRow[]);
+      setReportNote(data.last_run?.note ?? "No capture has been stored yet.");
+    } catch (error) {
+      setReportNote(error instanceof Error ? error.message : "Could not read the report.");
+    }
+  }
+
+  async function captureReport() {
+    setCapturing(true);
+    setReportNote(null);
+    try {
+      const response = await fetch("/api/report", { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Capture failed.");
+      setReportRows((data.rows ?? []) as ReportRow[]);
+      setReportNote(data.capture?.note ?? "Capture stored.");
+    } catch (error) {
+      setReportNote(error instanceof Error ? error.message : "Capture failed.");
+    } finally {
+      setCapturing(false);
     }
   }
 
@@ -235,6 +266,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
           <TabsTrigger value="costs">Charges</TabsTrigger>
           <TabsTrigger value="capacity">Capacity</TabsTrigger>
           <TabsTrigger value="variables">Variables</TabsTrigger>
+          <TabsTrigger value="report">EY report</TabsTrigger>
         </TabsList>
 
         <TabsContent value="holdings" className="mt-4">
@@ -548,6 +580,64 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
                   Token generation stays off until Client ID, MPIN, and TOTP secret are all set.
                 </p>
               ) : null}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="report" className="mt-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>EY transaction report</CardTitle>
+              <CardDescription>
+                Capture stores today’s US and Indian orders, fills, and holdings in Postgres. GIS ID stays blank because INDmoney does not provide EY’s identifier.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={() => void captureReport()} disabled={capturing}>
+                  {capturing ? "Capturing…" : "Capture today"}
+                </Button>
+                <Button variant="outline" onClick={() => void loadReport()}>
+                  Load stored report
+                </Button>
+                <a
+                  className="inline-flex h-8 items-center rounded-lg border border-border px-3 text-sm"
+                  href="/api/report?format=csv"
+                >
+                  Download CSV
+                </a>
+              </div>
+              {reportNote ? <p className="text-sm text-muted-foreground">{reportNote}</p> : null}
+              {reportRows.length ? (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Market</TableHead>
+                      <TableHead>Issuer</TableHead>
+                      <TableHead>Security code</TableHead>
+                      <TableHead>Symbol</TableHead>
+                      <TableHead>Side</TableHead>
+                      <TableHead>Acquired</TableHead>
+                      <TableHead>Disposed</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {reportRows.map((row, index) => (
+                      <TableRow key={`${row.market}-${row.symbol}-${row.side}-${index}`}>
+                        <TableCell>{row.market}</TableCell>
+                        <TableCell>{row.issuer_name || "—"}</TableCell>
+                        <TableCell>{row.security_code || "—"}</TableCell>
+                        <TableCell>{row.symbol}</TableCell>
+                        <TableCell>{row.side}</TableCell>
+                        <TableCell>{row.date_acquired || "—"}</TableCell>
+                        <TableCell>{row.disposal_date || "—"}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              ) : (
+                <p className="text-sm text-muted-foreground">No stored rows yet. Capture today after the token is valid.</p>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
