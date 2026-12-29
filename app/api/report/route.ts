@@ -4,9 +4,9 @@ import { captureLedger, readReport, reportCsv } from "@/lib/ledger";
 import { privateJson, requireViewer } from "@/lib/viewer";
 
 export async function GET(request: Request) {
+  await connection();
   const denied = await requireViewer(request);
   if (denied) return denied;
-  await connection();
   try {
     const report = await readReport();
     const url = new URL(request.url);
@@ -27,6 +27,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  await connection();
   const denied = await requireViewer(request);
   if (denied) return denied;
   const blocked = refuseCrossSiteWrite(request);

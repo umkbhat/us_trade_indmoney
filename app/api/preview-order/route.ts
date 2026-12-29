@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import { oneWayCost, type PlanId } from "@/lib/costs";
 import { refuseCrossSiteWrite } from "@/lib/guard";
 import { getActiveHoldings, getWallet, hasLiveToken, liveTradingEnabled, lookupSymbol } from "@/lib/indmoney";
@@ -5,6 +6,7 @@ import { complianceBlockReason, isComplianceBlocked, normalizeSymbol } from "@/l
 import { privateJson, requireViewer } from "@/lib/viewer";
 
 export async function POST(request: Request) {
+  await connection();
   const denied = await requireViewer(request);
   if (denied) return denied;
   const blocked = refuseCrossSiteWrite(request);

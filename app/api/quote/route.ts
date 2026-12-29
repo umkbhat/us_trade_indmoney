@@ -1,7 +1,9 @@
+import { connection } from "next/server";
 import { lookupSymbol } from "@/lib/indmoney";
 import { privateJson, requireViewer } from "@/lib/viewer";
 
 export async function GET(request: Request) {
+  await connection();
   const denied = await requireViewer(request);
   if (denied) return denied;
   const url = new URL(request.url);

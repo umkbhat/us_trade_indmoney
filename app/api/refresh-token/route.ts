@@ -1,8 +1,10 @@
+import { connection } from "next/server";
 import { refuseCrossSiteWrite } from "@/lib/guard";
 import { refreshAccessToken } from "@/lib/session-token";
 import { privateJson, requireViewer } from "@/lib/viewer";
 
 export async function POST(request: Request) {
+  await connection();
   const denied = await requireViewer(request);
   if (denied) return denied;
   const blocked = refuseCrossSiteWrite(request);

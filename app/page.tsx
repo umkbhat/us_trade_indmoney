@@ -16,6 +16,7 @@ async function readOverview(): Promise<Overview | null> {
 }
 
 async function LiveDesk() {
+  await connection();
   const denied = await requireViewer(await headers());
   if (denied) {
     return <p className="p-6 text-sm text-muted-foreground">Sign in to open the US session desk.</p>;

@@ -1,8 +1,10 @@
+import { connection } from "next/server";
 import { refuseRepeat } from "@/lib/guard";
 import { screenUniverse } from "@/lib/indmoney";
 import { privateJson, requireViewer } from "@/lib/viewer";
 
 export async function GET(request: Request) {
+  await connection();
   const denied = await requireViewer(request);
   if (denied) return denied;
   const busy = refuseRepeat("screen", 20_000);
