@@ -11,6 +11,7 @@ import {
 } from "@/lib/indmoney";
 import { hasPendingSell, liveSymbols, placeMarketOrder, syncLiveOrders } from "@/lib/live-orders";
 import { isComplianceBlocked } from "@/lib/restrictions";
+import { analyzeSymbol, rankScanRows, readScanChecks, saveScanCheck } from "@/lib/scan-check";
 import { tradingMode } from "@/lib/trading-mode";
 
 const PAPER_CASH = 1000;
@@ -152,6 +153,7 @@ export async function readPaperBook(symbol?: string) {
     })),
     bars: bars.slice(-80),
     last_cycle: cycles[0] ?? null,
+    checks: await readScanChecks(sessionDate),
   };
 }
 
@@ -187,6 +189,7 @@ export async function runPaperCycle(): Promise<{ note: string }> {
   if (session !== "REGULAR" && open.length === 0) {
     const note = [...notes, `Mode ${tradingMode()}. No trade. US session is ${session}.`].join(" ");
     await sql("insert into paper_cycles (session_date, session, note) values ($1,$2,$3)", [sessionDate, session, note]);
+    await saveScanCheck(sessionDate, tradingMode(), session, note, []);
     return { note };
   }
 
@@ -371,5 +374,9 @@ export async function runPaperCycle(): Promise<{ note: string }> {
   }
   const note = notes.join(" ");
   await sql("insert into paper_cycles (session_date, session, note) values ($1,$2,$3)", [sessionDate, session, note]);
+  const scanRows = rankScanRows(
+    watched.map((row) => analyzeSymbol(row, barsById.get(row.security_id) ?? [])),
+  );
+  await saveScanCheck(sessionDate, tradingMode(), session, note, scanRows);
   return { note };
 }

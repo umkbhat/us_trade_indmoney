@@ -71,6 +71,7 @@ Tables:
 - `candle_bars`: 5-minute candles built from those snapshots
 - `paper_fills` and `paper_positions`: dummy buys, sells, and profit for the New York date
 - `paper_cycles`: the note from each paper cycle
+- `scan_checks`: each paper or live candle check, newest shown first on the Paper day tab
 
 ## Paper day
 

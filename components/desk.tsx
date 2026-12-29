@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ScanChecks, type ScanCheck } from "@/components/scan-checks";
 import { recommendPlan, roundTripCost, type PlanId } from "@/lib/costs";
 import type { CredentialStatus, Overview, Quote, ReportRow, ScreenResult } from "@/lib/types";
 
@@ -76,6 +77,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
   const [paperPositions, setPaperPositions] = useState<
     { symbol: string; quantity: number; avg_price: number; stop_price: number | null }[]
   >([]);
+  const [paperChecks, setPaperChecks] = useState<ScanCheck[]>([]);
 
   async function loadOverview() {
     setLoading(true);
@@ -112,6 +114,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
     positions?: { symbol: string; quantity: number; avg_price: number; stop_price: number | null }[];
     last_cycle?: { note?: string } | null;
     cycle?: { note?: string };
+    checks?: ScanCheck[];
   }) {
     setTradingModeLabel(data.trading_mode === "live" ? "live" : "paper");
     setPaperCash(data.paper_cash ?? null);
@@ -119,7 +122,32 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
     setPaperFills(data.fills ?? []);
     setPaperPositions(data.positions ?? []);
     setPaperNote(data.cycle?.note ?? data.last_cycle?.note ?? "No paper cycle has run yet.");
+    setPaperChecks(data.checks ?? []);
   }
+
+  useEffect(() => {
+    let cancelled = false;
+    async function refreshPaper() {
+      try {
+        const response = await fetch("/api/paper");
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not read the paper book.");
+        if (!cancelled) applyPaper(data);
+      } catch (error) {
+        if (!cancelled) {
+          setPaperNote(error instanceof Error ? error.message : "Could not read the paper book.");
+        }
+      }
+    }
+    void refreshPaper();
+    const timer = window.setInterval(() => {
+      void refreshPaper();
+    }, 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   async function loadPaper() {
     try {
@@ -660,6 +688,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
                 Mode {tradingModeLabel} · Paper cash {money(paperCash)} · Realized P&L {money(paperPnl)}
               </p>
               {paperNote ? <p className="text-sm">{paperNote}</p> : null}
+              <ScanChecks checks={paperChecks} />
               {paperPositions.length ? (
                 <Table>
                   <TableHeader>
