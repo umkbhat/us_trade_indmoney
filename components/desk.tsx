@@ -72,11 +72,43 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
   const [paperCash, setPaperCash] = useState<number | null>(null);
   const [paperPnl, setPaperPnl] = useState<number | null>(null);
   const [paperFills, setPaperFills] = useState<
-    { symbol: string; side: string; quantity: number; price: number; realized_pnl: number | null; reason: string }[]
+    { symbol: string; side: string; quantity: number; price: number; realized_pnl: number | null; reason: string; filled_at?: string }[]
   >([]);
   const [paperPositions, setPaperPositions] = useState<
-    { symbol: string; quantity: number; avg_price: number; stop_price: number | null }[]
+    {
+      symbol: string;
+      quantity: number;
+      avg_price: number;
+      stop_price: number | null;
+      last_price: number | null;
+      expected_pnl: number | null;
+    }[]
   >([]);
+  const [paperOpenPnl, setPaperOpenPnl] = useState<number | null>(null);
+  const [livePositions, setLivePositions] = useState<
+    {
+      symbol: string;
+      quantity: number;
+      avg_price: number;
+      stop_price: number | null;
+      last_price: number | null;
+      expected_pnl: number | null;
+    }[]
+  >([]);
+  const [liveFills, setLiveFills] = useState<
+    {
+      symbol: string;
+      side: string;
+      quantity: number;
+      price: number;
+      realized_pnl: number | null;
+      reason: string;
+      filled_at?: string;
+      status?: string;
+    }[]
+  >([]);
+  const [livePnl, setLivePnl] = useState<number | null>(null);
+  const [liveOpenPnl, setLiveOpenPnl] = useState<number | null>(null);
   const [paperChecks, setPaperChecks] = useState<ScanCheck[]>([]);
   const [stockTrails, setStockTrails] = useState<StockTrail[]>([]);
 
@@ -111,8 +143,36 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
     trading_mode?: string;
     paper_cash?: number;
     realized_pnl?: number;
-    fills?: { symbol: string; side: string; quantity: number; price: number; realized_pnl: number | null; reason: string }[];
-    positions?: { symbol: string; quantity: number; avg_price: number; stop_price: number | null }[];
+    open_pnl?: number;
+    fills?: { symbol: string; side: string; quantity: number; price: number; realized_pnl: number | null; reason: string; filled_at?: string }[];
+    positions?: {
+      symbol: string;
+      quantity: number;
+      avg_price: number;
+      stop_price: number | null;
+      last_price: number | null;
+      expected_pnl: number | null;
+    }[];
+    live_positions?: {
+      symbol: string;
+      quantity: number;
+      avg_price: number;
+      stop_price: number | null;
+      last_price: number | null;
+      expected_pnl: number | null;
+    }[];
+    live_fills?: {
+      symbol: string;
+      side: string;
+      quantity: number;
+      price: number;
+      realized_pnl: number | null;
+      reason: string;
+      filled_at?: string;
+      status?: string;
+    }[];
+    live_realized_pnl?: number;
+    live_open_pnl?: number;
     last_cycle?: { note?: string } | null;
     cycle?: { note?: string };
     checks?: ScanCheck[];
@@ -121,8 +181,13 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
     setTradingModeLabel(data.trading_mode === "live" ? "live" : "paper");
     setPaperCash(data.paper_cash ?? null);
     setPaperPnl(data.realized_pnl ?? null);
+    setPaperOpenPnl(data.open_pnl ?? null);
     setPaperFills(data.fills ?? []);
     setPaperPositions(data.positions ?? []);
+    setLivePositions(data.live_positions ?? []);
+    setLiveFills(data.live_fills ?? []);
+    setLivePnl(data.live_realized_pnl ?? null);
+    setLiveOpenPnl(data.live_open_pnl ?? null);
     setPaperNote(data.cycle?.note ?? data.last_cycle?.note ?? "No paper cycle has run yet.");
     setPaperChecks(data.checks ?? []);
     setStockTrails(data.stock_trails ?? []);
@@ -688,10 +753,19 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
                 </Button>
               </div>
               <p className="text-sm text-muted-foreground">
-                Mode {tradingModeLabel} · Paper cash {money(paperCash)} · Realized P&L {money(paperPnl)}
+                Mode {tradingModeLabel} · Paper cash {money(paperCash)} · Paper realized P&L {money(paperPnl)} · Paper open expected P&L{" "}
+                <span className={tone(paperOpenPnl)}>{money(paperOpenPnl)}</span>
+              </p>
+              <p className="text-sm text-muted-foreground">
+                Live realized P&L {money(livePnl)} · Live open expected P&L{" "}
+                <span className={tone(liveOpenPnl)}>{money(liveOpenPnl)}</span>
+              </p>
+              <p className="text-sm text-muted-foreground">
+                Expected P&L is the result if an open position were sold at the latest stored quote, after Plan A charges. A sell row shows realized P&L.
               </p>
               {paperNote ? <p className="text-sm">{paperNote}</p> : null}
               <ScanChecks checks={paperChecks} trails={stockTrails} />
+              <p className="text-sm font-medium">Paper book</p>
               {paperPositions.length ? (
                 <Table>
                   <TableHeader>
@@ -699,7 +773,9 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
                       <TableHead>Open symbol</TableHead>
                       <TableHead>Qty</TableHead>
                       <TableHead>Avg</TableHead>
+                      <TableHead>Last</TableHead>
                       <TableHead>Stop</TableHead>
+                      <TableHead>Expected P&L</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -708,7 +784,9 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
                         <TableCell>{row.symbol}</TableCell>
                         <TableCell>{row.quantity}</TableCell>
                         <TableCell>{money(row.avg_price)}</TableCell>
+                        <TableCell>{money(row.last_price)}</TableCell>
                         <TableCell>{money(row.stop_price)}</TableCell>
+                        <TableCell className={tone(row.expected_pnl)}>{money(row.expected_pnl)}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -743,6 +821,65 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
                 </Table>
               ) : (
                 <p className="text-sm text-muted-foreground">No paper fills stored for this New York date.</p>
+              )}
+              <p className="text-sm font-medium">Live book</p>
+              {livePositions.length ? (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Open symbol</TableHead>
+                      <TableHead>Qty</TableHead>
+                      <TableHead>Avg</TableHead>
+                      <TableHead>Last</TableHead>
+                      <TableHead>Stop</TableHead>
+                      <TableHead>Expected P&L</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {livePositions.map((row) => (
+                      <TableRow key={row.symbol}>
+                        <TableCell>{row.symbol}</TableCell>
+                        <TableCell>{row.quantity}</TableCell>
+                        <TableCell>{money(row.avg_price)}</TableCell>
+                        <TableCell>{money(row.last_price)}</TableCell>
+                        <TableCell>{money(row.stop_price)}</TableCell>
+                        <TableCell className={tone(row.expected_pnl)}>{money(row.expected_pnl)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              ) : (
+                <p className="text-sm text-muted-foreground">No open live positions.</p>
+              )}
+              {liveFills.length ? (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Symbol</TableHead>
+                      <TableHead>Side</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Qty</TableHead>
+                      <TableHead>Price</TableHead>
+                      <TableHead>P&L</TableHead>
+                      <TableHead>Reason</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {liveFills.map((row, index) => (
+                      <TableRow key={`${row.symbol}-${row.side}-${index}`}>
+                        <TableCell>{row.symbol}</TableCell>
+                        <TableCell>{row.side}</TableCell>
+                        <TableCell>{row.status ?? "—"}</TableCell>
+                        <TableCell>{row.quantity}</TableCell>
+                        <TableCell>{row.status === "FILLED" ? money(row.price) : "—"}</TableCell>
+                        <TableCell className={tone(row.realized_pnl)}>{money(row.realized_pnl)}</TableCell>
+                        <TableCell>{row.reason}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              ) : (
+                <p className="text-sm text-muted-foreground">No live orders stored for this New York date.</p>
               )}
             </CardContent>
           </Card>

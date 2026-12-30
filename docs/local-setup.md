@@ -76,7 +76,7 @@ Tables:
 
 ## Paper day
 
-`TRADING_MODE=paper` is the default. The Paper day tab records dummy buys and sells. Live orders are sent only when `TRADING_MODE=live` and `LIVE_TRADING=1` are both set, then the desk is restarted. Until then every cycle stays on paper.
+`TRADING_MODE=paper` is the default. The Paper day tab records dummy buys and sells, and it also lists live orders from the same New York date. Open paper and live rows show the latest stored quote and the expected P&L if that position were sold there, after Plan A charges. A sell row shows realized P&L. Live orders are sent only when `TRADING_MODE=live` and `LIVE_TRADING=1` are both set, then the desk is restarted. Until then every cycle stays on paper.
 
 Keep the desk running, then in another terminal:
 

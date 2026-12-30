@@ -95,6 +95,170 @@ function spreadOk(bid: number | null, ask: number | null, price: number): boolea
   return (ask - bid) / price <= MAX_SPREAD;
 }
 
+type MarkedPosition = {
+  symbol: string;
+  quantity: number;
+  avg_price: number;
+  stop_price: number | null;
+  last_price: number | null;
+  unrealized_pnl: number | null;
+  expected_pnl: number | null;
+};
+
+type BookFill = {
+  symbol: string;
+  side: string;
+  quantity: number;
+  price: number;
+  realized_pnl: number | null;
+  reason: string;
+  filled_at: string;
+  status?: string;
+};
+
+function closePnl(quantity: number, avgPrice: number, exitPrice: number): number {
+  const buyFees = oneWayCost("A", quantity * avgPrice, "BUY").total;
+  const sellFees = oneWayCost("A", quantity * exitPrice, "SELL").total;
+  return quantity * exitPrice - quantity * avgPrice - buyFees - sellFees;
+}
+
+function markPosition(
+  symbol: string,
+  quantity: number,
+  avgPrice: number,
+  stopPrice: number | null,
+  lastPrice: number | null,
+): MarkedPosition {
+  const unrealized = lastPrice == null ? null : (lastPrice - avgPrice) * quantity;
+  return {
+    symbol,
+    quantity,
+    avg_price: avgPrice,
+    stop_price: stopPrice,
+    last_price: lastPrice,
+    unrealized_pnl: unrealized,
+    expected_pnl: lastPrice == null ? null : closePnl(quantity, avgPrice, lastPrice),
+  };
+}
+
+async function latestMarks(sessionDate: string): Promise<Map<string, number>> {
+  const rows = await sql<{ symbol: string; live_price: string | number | null }>(
+    `select distinct on (symbol) symbol, live_price
+     from quote_snapshots
+     where session_date = $1 and live_price is not null
+     order by symbol, captured_at desc`,
+    [sessionDate],
+  );
+  return new Map(
+    rows.flatMap((row) => {
+      const price = Number(row.live_price);
+      return Number.isFinite(price) ? [[row.symbol, price] as const] : [];
+    }),
+  );
+}
+
+function paperOpens(fills: PaperFill[], stops: Map<string, number | null>) {
+  const books = new Map<string, { quantity: number; cost: number }>();
+  for (const fill of fills) {
+    const quantity = Number(fill.quantity);
+    const price = Number(fill.price);
+    const current = books.get(fill.symbol) ?? { quantity: 0, cost: 0 };
+    if (fill.side === "BUY") {
+      current.cost += quantity * price;
+      current.quantity += quantity;
+    } else {
+      const avg = current.quantity > 0 ? current.cost / current.quantity : price;
+      current.quantity -= quantity;
+      current.cost = Math.max(0, current.quantity) * avg;
+    }
+    books.set(fill.symbol, current);
+  }
+  return [...books.entries()]
+    .filter(([, book]) => book.quantity > 0.0000001)
+    .map(([symbol, book]) => ({
+      symbol,
+      quantity: book.quantity,
+      avg_price: book.cost / book.quantity,
+      stop_price: stops.get(symbol) ?? null,
+    }))
+    .sort((a, b) => a.symbol.localeCompare(b.symbol));
+}
+
+async function liveBook(sessionDate: string, marks: Map<string, number>) {
+  let orders: {
+    symbol: string;
+    side: string;
+    status: string;
+    quantity: string | number | null;
+    filled_quantity: string | number | null;
+    avg_price: string | number | null;
+    stop_price: string | number | null;
+    reason: string;
+    created_at: string;
+  }[] = [];
+  try {
+    orders = await sql(
+      `select symbol, side, status, quantity, filled_quantity, avg_price, stop_price, reason, created_at
+       from bot_orders where session_date = $1 order by id`,
+      [sessionDate],
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (!message.includes("bot_orders")) throw error;
+  }
+  const opens = new Map<string, { quantity: number; avg_price: number; stop_price: number | null }>();
+  const fills: BookFill[] = [];
+  let realized = 0;
+  for (const order of orders) {
+    const filled = Number(order.filled_quantity ?? 0);
+    const price = order.avg_price == null ? null : Number(order.avg_price);
+    const stop = order.stop_price == null ? null : Number(order.stop_price);
+    if (order.status === "FILLED" && filled > 0 && price != null) {
+      const current = opens.get(order.symbol);
+      let pnl: number | null = null;
+      if (order.side === "BUY") {
+        opens.set(order.symbol, { quantity: filled, avg_price: price, stop_price: stop });
+      } else if (current) {
+        pnl = closePnl(filled, current.avg_price, price);
+        realized += pnl;
+        const left = current.quantity - filled;
+        if (left > 0.0000001) opens.set(order.symbol, { ...current, quantity: left });
+        else opens.delete(order.symbol);
+      }
+      fills.push({
+        symbol: order.symbol,
+        side: order.side,
+        quantity: filled,
+        price,
+        realized_pnl: pnl,
+        reason: order.reason,
+        filled_at: new Date(order.created_at).toISOString(),
+        status: order.status,
+      });
+    } else {
+      fills.push({
+        symbol: order.symbol,
+        side: order.side,
+        quantity: Number(order.quantity ?? filled ?? 0),
+        price: price ?? 0,
+        realized_pnl: null,
+        reason: order.reason,
+        filled_at: new Date(order.created_at).toISOString(),
+        status: order.status,
+      });
+    }
+  }
+  const positions = [...opens.entries()]
+    .map(([symbol, row]) => markPosition(symbol, row.quantity, row.avg_price, row.stop_price, marks.get(symbol) ?? null))
+    .sort((a, b) => a.symbol.localeCompare(b.symbol));
+  return {
+    positions,
+    fills,
+    realized_pnl: realized,
+    open_pnl: positions.reduce((sum, row) => sum + (row.expected_pnl ?? 0), 0),
+  };
+}
+
 async function paperCash(sessionDate: string): Promise<number> {
   const rows = await sql<{ spent: string | number | null }>(
     `select coalesce(sum(case when side = 'BUY' then amount + fees else -(amount - fees) end), 0) as spent
@@ -149,19 +313,27 @@ export async function readPaperBook(symbol?: string) {
   );
   const bars = await readBars(sessionDate, symbol);
   const realized = fills.reduce((sum, fill) => sum + Number(fill.realized_pnl ?? 0), 0);
+  const marks = await latestMarks(sessionDate);
+  const stops = new Map(
+    positions.map((row) => [row.symbol, row.stop_price == null ? null : Number(row.stop_price)]),
+  );
+  const paperPositions = paperOpens(fills, stops).map((row) =>
+    markPosition(row.symbol, row.quantity, row.avg_price, row.stop_price, marks.get(row.symbol) ?? null),
+  );
+  const live = await liveBook(sessionDate, marks);
   return {
     session_date: sessionDate,
     paper_cash_start: PAPER_CASH,
     paper_cash: await paperCash(sessionDate),
     realized_pnl: realized,
+    open_pnl: paperPositions.reduce((sum, row) => sum + (row.expected_pnl ?? 0), 0),
     trading_mode: tradingMode(),
     live_order_placed: false,
-    positions: positions.map((row) => ({
-      ...row,
-      quantity: Number(row.quantity),
-      avg_price: Number(row.avg_price),
-      stop_price: row.stop_price == null ? null : Number(row.stop_price),
-    })),
+    positions: paperPositions,
+    live_positions: live.positions,
+    live_fills: live.fills,
+    live_realized_pnl: live.realized_pnl,
+    live_open_pnl: live.open_pnl,
     fills: fills.map((row) => ({
       ...row,
       quantity: Number(row.quantity),
