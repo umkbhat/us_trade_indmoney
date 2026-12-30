@@ -82,6 +82,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
       stop_price: number | null;
       last_price: number | null;
       unrealized_pnl: number | null;
+      charges: number | null;
       expected_pnl: number | null;
     }[]
   >([]);
@@ -94,6 +95,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
       stop_price: number | null;
       last_price: number | null;
       unrealized_pnl: number | null;
+      charges: number | null;
       expected_pnl: number | null;
     }[]
   >([]);
@@ -154,6 +156,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
       stop_price: number | null;
       last_price: number | null;
       unrealized_pnl: number | null;
+      charges: number | null;
       expected_pnl: number | null;
     }[];
     live_positions?: {
@@ -163,6 +166,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
       stop_price: number | null;
       last_price: number | null;
       unrealized_pnl: number | null;
+      charges: number | null;
       expected_pnl: number | null;
     }[];
     live_fills?: {
@@ -768,15 +772,15 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
                 </Button>
               </div>
               <p className="text-sm text-muted-foreground">
-                Mode {tradingModeLabel} · Paper cash {money(paperCash)} · Paper realized P&L {money(paperPnl)} · Paper open expected P&L{" "}
+                Mode {tradingModeLabel} · Paper cash {money(paperCash)} · Paper realized P&L {money(paperPnl)} · Paper open net P&L{" "}
                 <span className={tone(paperOpenPnl)}>{money(paperOpenPnl)}</span>
               </p>
               <p className="text-sm text-muted-foreground">
-                Live realized P&L {money(livePnl)} · Live open expected P&L{" "}
+                Live realized P&L {money(livePnl)} · Live open net P&L{" "}
                 <span className={tone(liveOpenPnl)}>{money(liveOpenPnl)}</span>
               </p>
               <p className="text-sm text-muted-foreground">
-                Expected P&L is the result if an open position were sold at the latest stored quote, after Plan A charges. A sell row shows realized P&L.
+                Gross P&L is the price move only. Charges are Plan A buy and sell costs. Net P&L and realized P&L are after those charges.
               </p>
               {paperNote ? <p className="text-sm">{paperNote}</p> : null}
               <ScanChecks checks={paperChecks} trails={stockTrails} />
@@ -790,7 +794,9 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
                       <TableHead>Avg</TableHead>
                       <TableHead>Last</TableHead>
                       <TableHead>Stop</TableHead>
-                      <TableHead>Expected P&L</TableHead>
+                      <TableHead>Gross P&L</TableHead>
+                      <TableHead>Charges</TableHead>
+                      <TableHead>Net P&L</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -801,6 +807,8 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
                         <TableCell>{money(row.avg_price)}</TableCell>
                         <TableCell>{money(row.last_price)}</TableCell>
                         <TableCell>{money(row.stop_price)}</TableCell>
+                        <TableCell className={tone(row.unrealized_pnl)}>{money(row.unrealized_pnl)}</TableCell>
+                        <TableCell>{money(row.charges)}</TableCell>
                         <TableCell className={tone(row.expected_pnl)}>{money(row.expected_pnl)}</TableCell>
                       </TableRow>
                     ))}
@@ -847,7 +855,9 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
                       <TableHead>Avg</TableHead>
                       <TableHead>Last</TableHead>
                       <TableHead>Stop</TableHead>
-                      <TableHead>Expected P&L</TableHead>
+                      <TableHead>Gross P&L</TableHead>
+                      <TableHead>Charges</TableHead>
+                      <TableHead>Net P&L</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -858,6 +868,8 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
                         <TableCell>{money(row.avg_price)}</TableCell>
                         <TableCell>{money(row.last_price)}</TableCell>
                         <TableCell>{money(row.stop_price)}</TableCell>
+                        <TableCell className={tone(row.unrealized_pnl)}>{money(row.unrealized_pnl)}</TableCell>
+                        <TableCell>{money(row.charges)}</TableCell>
                         <TableCell className={tone(row.expected_pnl)}>{money(row.expected_pnl)}</TableCell>
                       </TableRow>
                     ))}
@@ -968,6 +980,8 @@ type BookPosition = {
   avg_price: number;
   stop_price: number | null;
   last_price: number | null;
+  unrealized_pnl: number | null;
+  charges: number | null;
   expected_pnl: number | null;
 };
 
@@ -998,6 +1012,9 @@ function BookTables({
     <Card>
       <CardHeader>
         <CardTitle>{title}</CardTitle>
+        <CardDescription>
+          Gross P&L is the price move. Charges are Plan A buy and sell costs. Net P&L is gross minus those charges.
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {positions.length ? (
@@ -1009,7 +1026,9 @@ function BookTables({
                 <TableHead>Avg</TableHead>
                 <TableHead>Last</TableHead>
                 <TableHead>Stop</TableHead>
-                <TableHead>Expected P&L</TableHead>
+                <TableHead>Gross P&L</TableHead>
+                <TableHead>Charges</TableHead>
+                <TableHead>Net P&L</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1020,6 +1039,8 @@ function BookTables({
                   <TableCell>{money(row.avg_price)}</TableCell>
                   <TableCell>{money(row.last_price)}</TableCell>
                   <TableCell>{money(row.stop_price)}</TableCell>
+                  <TableCell className={tone(row.unrealized_pnl)}>{money(row.unrealized_pnl)}</TableCell>
+                  <TableCell>{money(row.charges)}</TableCell>
                   <TableCell className={tone(row.expected_pnl)}>{money(row.expected_pnl)}</TableCell>
                 </TableRow>
               ))}
@@ -1084,9 +1105,9 @@ function OpenBook({
     <section className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Paper realized P&L" value={money(paperPnl)} className={tone(paperPnl)} />
-        <Stat label="Paper expected P&L if sold now" value={money(paperOpenPnl)} className={tone(paperOpenPnl)} />
+        <Stat label="Paper net P&L if sold now" value={money(paperOpenPnl)} className={tone(paperOpenPnl)} />
         <Stat label="Live realized P&L" value={money(livePnl)} className={tone(livePnl)} />
-        <Stat label="Live expected P&L if sold now" value={money(liveOpenPnl)} className={tone(liveOpenPnl)} />
+        <Stat label="Live net P&L if sold now" value={money(liveOpenPnl)} className={tone(liveOpenPnl)} />
       </div>
       <BookTables
         title="Paper book"

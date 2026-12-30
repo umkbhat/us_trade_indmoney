@@ -102,6 +102,7 @@ type MarkedPosition = {
   stop_price: number | null;
   last_price: number | null;
   unrealized_pnl: number | null;
+  charges: number | null;
   expected_pnl: number | null;
 };
 
@@ -116,10 +117,14 @@ type BookFill = {
   status?: string;
 };
 
-function closePnl(quantity: number, avgPrice: number, exitPrice: number): number {
+function roundTripCharges(quantity: number, avgPrice: number, exitPrice: number): number {
   const buyFees = oneWayCost("A", quantity * avgPrice, "BUY").total;
   const sellFees = oneWayCost("A", quantity * exitPrice, "SELL").total;
-  return quantity * exitPrice - quantity * avgPrice - buyFees - sellFees;
+  return buyFees + sellFees;
+}
+
+function closePnl(quantity: number, avgPrice: number, exitPrice: number): number {
+  return quantity * exitPrice - quantity * avgPrice - roundTripCharges(quantity, avgPrice, exitPrice);
 }
 
 function markPosition(
@@ -137,6 +142,7 @@ function markPosition(
     stop_price: stopPrice,
     last_price: lastPrice,
     unrealized_pnl: unrealized,
+    charges: lastPrice == null ? null : roundTripCharges(quantity, avgPrice, lastPrice),
     expected_pnl: lastPrice == null ? null : closePnl(quantity, avgPrice, lastPrice),
   };
 }
