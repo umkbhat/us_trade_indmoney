@@ -81,6 +81,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
       avg_price: number;
       stop_price: number | null;
       last_price: number | null;
+      unrealized_pnl: number | null;
       expected_pnl: number | null;
     }[]
   >([]);
@@ -92,6 +93,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
       avg_price: number;
       stop_price: number | null;
       last_price: number | null;
+      unrealized_pnl: number | null;
       expected_pnl: number | null;
     }[]
   >([]);
@@ -151,6 +153,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
       avg_price: number;
       stop_price: number | null;
       last_price: number | null;
+      unrealized_pnl: number | null;
       expected_pnl: number | null;
     }[];
     live_positions?: {
@@ -159,6 +162,7 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
       avg_price: number;
       stop_price: number | null;
       last_price: number | null;
+      unrealized_pnl: number | null;
       expected_pnl: number | null;
     }[];
     live_fills?: {
@@ -396,6 +400,17 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
           <AlertDescription>{overviewError}</AlertDescription>
         </Alert>
       ) : null}
+
+      <OpenBook
+        paperPositions={paperPositions}
+        livePositions={livePositions}
+        paperFills={paperFills}
+        liveFills={liveFills}
+        paperPnl={paperPnl}
+        paperOpenPnl={paperOpenPnl}
+        livePnl={livePnl}
+        liveOpenPnl={liveOpenPnl}
+      />
 
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Account" value={loading ? "Loading" : overview?.account_status ?? "—"} />
@@ -944,6 +959,150 @@ export function Desk({ initialOverview }: { initialOverview: Overview | null }) 
         </TabsContent>
       </Tabs>
     </div>
+  );
+}
+
+type BookPosition = {
+  symbol: string;
+  quantity: number;
+  avg_price: number;
+  stop_price: number | null;
+  last_price: number | null;
+  expected_pnl: number | null;
+};
+
+type BookFillRow = {
+  symbol: string;
+  side: string;
+  quantity: number;
+  price: number;
+  realized_pnl: number | null;
+  reason: string;
+  status?: string;
+};
+
+function BookTables({
+  title,
+  positions,
+  fills,
+  emptyPositions,
+  emptyFills,
+}: {
+  title: string;
+  positions: BookPosition[];
+  fills: BookFillRow[];
+  emptyPositions: string;
+  emptyFills: string;
+}) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{title}</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {positions.length ? (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Open symbol</TableHead>
+                <TableHead>Qty</TableHead>
+                <TableHead>Avg</TableHead>
+                <TableHead>Last</TableHead>
+                <TableHead>Stop</TableHead>
+                <TableHead>Expected P&L</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {positions.map((row) => (
+                <TableRow key={row.symbol}>
+                  <TableCell>{row.symbol}</TableCell>
+                  <TableCell>{row.quantity}</TableCell>
+                  <TableCell>{money(row.avg_price)}</TableCell>
+                  <TableCell>{money(row.last_price)}</TableCell>
+                  <TableCell>{money(row.stop_price)}</TableCell>
+                  <TableCell className={tone(row.expected_pnl)}>{money(row.expected_pnl)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        ) : (
+          <p className="text-sm text-muted-foreground">{emptyPositions}</p>
+        )}
+        {fills.length ? (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Symbol</TableHead>
+                <TableHead>Side</TableHead>
+                <TableHead>Qty</TableHead>
+                <TableHead>Price</TableHead>
+                <TableHead>P&L</TableHead>
+                <TableHead>Reason</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {fills.map((row, index) => (
+                <TableRow key={`${row.symbol}-${row.side}-${index}`}>
+                  <TableCell>{row.symbol}</TableCell>
+                  <TableCell>{row.side}</TableCell>
+                  <TableCell>{row.quantity}</TableCell>
+                  <TableCell>{row.status && row.status !== "FILLED" ? "—" : money(row.price)}</TableCell>
+                  <TableCell className={tone(row.realized_pnl)}>{money(row.realized_pnl)}</TableCell>
+                  <TableCell>{row.reason}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        ) : (
+          <p className="text-sm text-muted-foreground">{emptyFills}</p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function OpenBook({
+  paperPositions,
+  livePositions,
+  paperFills,
+  liveFills,
+  paperPnl,
+  paperOpenPnl,
+  livePnl,
+  liveOpenPnl,
+}: {
+  paperPositions: BookPosition[];
+  livePositions: BookPosition[];
+  paperFills: BookFillRow[];
+  liveFills: BookFillRow[];
+  paperPnl: number | null;
+  paperOpenPnl: number | null;
+  livePnl: number | null;
+  liveOpenPnl: number | null;
+}) {
+  return (
+    <section className="space-y-3">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat label="Paper realized P&L" value={money(paperPnl)} className={tone(paperPnl)} />
+        <Stat label="Paper expected P&L if sold now" value={money(paperOpenPnl)} className={tone(paperOpenPnl)} />
+        <Stat label="Live realized P&L" value={money(livePnl)} className={tone(livePnl)} />
+        <Stat label="Live expected P&L if sold now" value={money(liveOpenPnl)} className={tone(liveOpenPnl)} />
+      </div>
+      <BookTables
+        title="Paper book"
+        positions={paperPositions}
+        fills={paperFills}
+        emptyPositions="No open paper positions."
+        emptyFills="No paper fills stored for this New York date."
+      />
+      <BookTables
+        title="Live book"
+        positions={livePositions}
+        fills={liveFills}
+        emptyPositions="No open live positions."
+        emptyFills="No live orders stored for this New York date."
+      />
+    </section>
   );
 }
 
