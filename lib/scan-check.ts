@@ -61,6 +61,60 @@ function openingBars(bars: CandleBar[]): CandleBar[] {
   });
 }
 
+export type OpeningRangeStats = {
+  high: number;
+  low: number;
+  avgVolume: number | null;
+  barCount: number;
+};
+
+export function computeOpeningRange(bars: CandleBar[]): OpeningRangeStats | null {
+  const rangeBars = openingBars(bars);
+  if (rangeBars.length < 3) return null;
+  const volumes = rangeBars.map((bar) => bar.volume).filter((volume): volume is number => volume != null && volume > 0);
+  return {
+    high: Math.max(...rangeBars.map((bar) => bar.high)),
+    low: Math.min(...rangeBars.map((bar) => bar.low)),
+    avgVolume: volumes.length >= 2 ? volumes.reduce((sum, volume) => sum + volume, 0) / volumes.length : null,
+    barCount: rangeBars.length,
+  };
+}
+
+export function postOpeningBars(bars: CandleBar[]): CandleBar[] {
+  return bars.filter((bar) => newYorkMinutes(new Date(bar.bar_start)) >= 9 * 60 + 45);
+}
+
+export function findBreakBar(
+  bars: CandleBar[],
+  rangeHigh: number,
+  avgVolume: number | null,
+): CandleBar | undefined {
+  return postOpeningBars(bars).find((bar) => {
+    const lift = (bar.close - rangeHigh) / rangeHigh;
+    const volumeOk = avgVolume == null || bar.volume == null || bar.volume > avgVolume;
+    return lift >= 0.0015 && lift <= 0.006 && volumeOk;
+  });
+}
+
+export function findRetestBar(
+  bars: CandleBar[],
+  breakBar: CandleBar,
+  rangeHigh: number,
+): CandleBar | undefined {
+  return postOpeningBars(bars).find(
+    (bar) => bar.bar_start > breakBar.bar_start && bar.low <= rangeHigh && bar.close > rangeHigh,
+  );
+}
+
+/** Retest must be the latest or immediately prior completed 5m bar in the series. */
+export function isFreshRetestBar(retest: CandleBar, bars: CandleBar[]): boolean {
+  if (bars.length === 0) return false;
+  const latest = bars[bars.length - 1];
+  if (retest.bar_start === latest.bar_start) return true;
+  const previous = bars.length >= 2 ? bars[bars.length - 2] : null;
+  return previous != null && retest.bar_start === previous.bar_start;
+}
+
 function spreadPct(bid: number | null, ask: number | null, price: number | null): number | null {
   if (bid == null || ask == null || price == null || price <= 0 || ask < bid) return null;
   return ((ask - bid) / price) * 100;
@@ -82,7 +136,8 @@ export function analyzeSymbol(quote: QuoteView, bars: CandleBar[]): Omit<ScanRow
     or_bars: rangeBars.length,
   };
 
-  if (rangeBars.length < 3) {
+  const range = computeOpeningRange(bars);
+  if (!range) {
     return {
       ...base,
       status: "incomplete",
@@ -90,8 +145,7 @@ export function analyzeSymbol(quote: QuoteView, bars: CandleBar[]): Omit<ScanRow
     };
   }
 
-  const high = Math.max(...rangeBars.map((bar) => bar.high));
-  const low = Math.min(...rangeBars.map((bar) => bar.low));
+  const { high, low, avgVolume } = range;
   const vs = last != null && high > 0 ? ((last - high) / high) * 100 : null;
   const withRange = { ...base, range_high: high, range_low: low, vs_high_pct: vs };
 
@@ -105,15 +159,7 @@ export function analyzeSymbol(quote: QuoteView, bars: CandleBar[]): Omit<ScanRow
     return { ...withRange, status: "blocked", reason: "Opening range is narrower than 0.20%." };
   }
 
-  const volumes = rangeBars.map((bar) => bar.volume).filter((volume): volume is number => volume != null && volume > 0);
-  const avgVolume = volumes.length >= 2
-    ? volumes.reduce((sum, volume) => sum + volume, 0) / volumes.length
-    : null;
-  const later = bars.filter((bar) => newYorkMinutes(new Date(bar.bar_start)) >= 9 * 60 + 45);
-  const breakBar = later.find((bar) => {
-    const lift = (bar.close - high) / high;
-    return lift >= 0.0015 && lift <= 0.006;
-  });
+  const breakBar = findBreakBar(bars, high, avgVolume);
   if (!breakBar) {
     if (vs != null && vs > 0.6) {
       return { ...withRange, status: "blocked", reason: "Close is more than 0.60% above the range high." };
@@ -124,13 +170,18 @@ export function analyzeSymbol(quote: QuoteView, bars: CandleBar[]): Omit<ScanRow
   if (avgVolume != null && breakBar.volume != null && breakBar.volume <= avgVolume) {
     return { ...withRange, status: "blocked", reason: "Break candle volume is not above the opening-range average." };
   }
-  const retest = later.find(
-    (bar) => bar.bar_start > breakBar.bar_start && bar.low <= high && bar.close > high,
-  );
+  const retest = findRetestBar(bars, breakBar, high);
   if (!retest) {
     return { ...withRange, status: "waiting_retest", reason: "Break is in. Waiting for a retest that closes back above the range high." };
   }
-  return { ...withRange, status: "ready", reason: "Break and retest are both in." };
+  if (!isFreshRetestBar(retest, bars)) {
+    return {
+      ...withRange,
+      status: "waiting_retest",
+      reason: "Retest is from an older 5m bar; need a retest on the current or previous completed New York candle.",
+    };
+  }
+  return { ...withRange, status: "ready", reason: "Break and a fresh retest are both in." };
 }
 
 const STATUS_ORDER: Record<ScanRow["status"], number> = {

@@ -1,4 +1,12 @@
-import { newYorkDate, newYorkMinutes, readBars, rebuildBars, storeSnapshots, type CandleBar } from "@/lib/candles";
+import {
+  entryCutoffNewYorkMinutes,
+  newYorkDate,
+  newYorkMinutes,
+  readBars,
+  rebuildBars,
+  storeSnapshots,
+  type CandleBar,
+} from "@/lib/candles";
 import { oneWayCost } from "@/lib/costs";
 import { sql } from "@/lib/db";
 import {
@@ -11,7 +19,17 @@ import {
 } from "@/lib/indmoney";
 import { hasPendingSell, liveSymbols, placeMarketOrder, syncLiveOrders } from "@/lib/live-orders";
 import { isComplianceBlocked } from "@/lib/restrictions";
-import { analyzeSymbol, rankScanRows, readScanChecks, readStockTrails, saveScanCheck } from "@/lib/scan-check";
+import {
+  analyzeSymbol,
+  computeOpeningRange,
+  findBreakBar,
+  findRetestBar,
+  isFreshRetestBar,
+  rankScanRows,
+  readScanChecks,
+  readStockTrails,
+  saveScanCheck,
+} from "@/lib/scan-check";
 import { tradingMode } from "@/lib/trading-mode";
 
 const PAPER_CASH = 1000;
@@ -56,18 +74,35 @@ function isCommonStock(symbol: string, name: string): boolean {
   return !/(PREFERRED|PREFERENCE|WARRANT|\bUNITS?\b)/.test(name.toUpperCase());
 }
 
-function openingRange(bars: CandleBar[]): { high: number; low: number; avgVolume: number | null } | null {
-  const range = bars.filter((bar) => {
-    const minutes = newYorkMinutes(new Date(bar.bar_start));
-    return minutes >= 9 * 60 + 30 && minutes < 9 * 60 + 45;
-  });
-  if (range.length < 3) return null;
-  const volumes = range.map((bar) => bar.volume).filter((volume): volume is number => volume != null && volume > 0);
-  return {
-    high: Math.max(...range.map((bar) => bar.high)),
-    low: Math.min(...range.map((bar) => bar.low)),
-    avgVolume: volumes.length >= 2 ? volumes.reduce((sum, volume) => sum + volume, 0) / volumes.length : null,
-  };
+async function sessionEntryBlocks(
+  sessionDate: string,
+): Promise<{ orbEntered: Set<string>; stopSold: Set<string> }> {
+  const orbEntered = new Set<string>();
+  const stopSold = new Set<string>();
+  const fills = await sql<{ symbol: string; side: string; reason: string }>(
+    `select symbol, side, reason from paper_fills where session_date = $1`,
+    [sessionDate],
+  );
+  for (const row of fills) {
+    if (row.side === "BUY" && row.reason === "opening_range_retest") orbEntered.add(row.symbol);
+    if (row.side === "SELL" && row.reason === "stop") stopSold.add(row.symbol);
+  }
+  if (tradingMode() === "live") {
+    try {
+      const orders = await sql<{ symbol: string; side: string; reason: string; status: string }>(
+        `select symbol, side, reason, status from bot_orders where session_date = $1 and status = 'FILLED'`,
+        [sessionDate],
+      );
+      for (const row of orders) {
+        if (row.side === "BUY" && row.reason === "opening_range_retest") orbEntered.add(row.symbol);
+        if (row.side === "SELL" && row.reason === "stop") stopSold.add(row.symbol);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (!message.includes("bot_orders")) throw error;
+    }
+  }
+  return { orbEntered, stopSold };
 }
 
 async function lockWatchList(
@@ -455,6 +490,11 @@ export async function runPaperCycle(): Promise<{ note: string }> {
     barsById.set(securityId, await rebuildBars(sessionDate, securityId));
   }
 
+  const watchedBySymbol = new Map(watched.map((row) => [row.symbol, row]));
+  const scanRows = rankScanRows(
+    watched.map((row) => analyzeSymbol(row, barsById.get(row.security_id) ?? [])),
+  );
+
   const lastPrice = (securityId: string) => quoteNumber(quotes[securityId] ?? {}, "live_price");
 
   if (flattenWindow || session !== "REGULAR") {
@@ -520,63 +560,66 @@ export async function runPaperCycle(): Promise<{ note: string }> {
       for (const symbol of await liveSymbols(sessionDate)) held.add(symbol);
     }
     const wallet = tradingMode() === "live" ? await getWallet() : null;
-    const cash = tradingMode() === "live" ? (wallet?.trading_balance ?? 0) : await paperCash(sessionDate);
+    let cash = tradingMode() === "live" ? (wallet?.trading_balance ?? 0) : await paperCash(sessionDate);
 
-    for (const row of watched) {
-      if (slots <= 0 || cash < 20) break;
-      if (held.has(row.symbol) || row.live_price == null) continue;
-      if (row.day_open == null || row.live_price <= row.day_open) continue;
-      if (!spreadOk(row.bid_price, row.ask_price, row.live_price)) continue;
-      const bars = barsById.get(row.security_id) ?? [];
-      const range = openingRange(bars);
-      if (!range || range.low <= 0 || (range.high - range.low) / range.low < MIN_RANGE) continue;
-      const later = bars.filter((bar) => newYorkMinutes(new Date(bar.bar_start)) >= 9 * 60 + 45);
-      const breakBar = later.find((bar) => {
-        const lift = (bar.close - range.high) / range.high;
-        const volumeOk =
-          range.avgVolume == null || bar.volume == null || bar.volume > range.avgVolume;
-        return lift >= 0.0015 && lift <= 0.006 && volumeOk;
-      });
-      if (!breakBar) continue;
-      const retest = later.find(
-        (bar) => bar.bar_start > breakBar.bar_start && bar.low <= range.high && bar.close > range.high,
-      );
-      if (!retest) continue;
-      const amount = Math.min(MAX_ORDER, cash);
-      const quantity = Math.floor((amount / retest.close) * 10000) / 10000;
-      if (quantity <= 0) continue;
-      const stop = Math.min(range.low, retest.close * 0.992);
-      if (tradingMode() === "live") {
-        const placed = await placeMarketOrder({
-          sessionDate,
-          securityId: row.security_id,
-          symbol: row.symbol,
-          side: "BUY",
-          amount,
-          quantity,
-          stopPrice: stop,
-          reason: "opening_range_retest",
-          frozen,
-        });
-        notes.push(`${row.symbol} live market buy sent, order ${placed.order_id}.`);
-      } else {
-        await sql(
-          `insert into paper_positions (session_date, symbol, security_id, quantity, avg_price, stop_price)
-           values ($1,$2,$3,$4,$5,$6)`,
-          [sessionDate, row.symbol, row.security_id, quantity, retest.close, stop],
-        );
-        await writeFill(
-          sessionDate,
-          { symbol: row.symbol, security_id: row.security_id, quantity },
-          "BUY",
-          retest.close,
-          "opening_range_retest",
-          null,
-        );
-        notes.push(`${row.symbol} paper buy at ${retest.close}.`);
+    const nyNow = newYorkMinutes(new Date());
+    if (nyNow >= entryCutoffNewYorkMinutes()) {
+      notes.push(`Past ${formatNyCutoff()} New York entry cutoff; no new buys.`);
+    } else {
+      const { orbEntered, stopSold } = await sessionEntryBlocks(sessionDate);
+      for (const scan of scanRows) {
+        if (slots <= 0 || cash < 20) break;
+        if (scan.status !== "ready") continue;
+        const row = watchedBySymbol.get(scan.symbol);
+        if (!row || held.has(row.symbol) || row.live_price == null) continue;
+        if (orbEntered.has(row.symbol) || stopSold.has(row.symbol)) continue;
+        if (row.day_open == null || row.live_price <= row.day_open) continue;
+        if (!spreadOk(row.bid_price, row.ask_price, row.live_price)) continue;
+        const bars = barsById.get(row.security_id) ?? [];
+        const range = computeOpeningRange(bars);
+        if (!range || range.low <= 0 || (range.high - range.low) / range.low < MIN_RANGE) continue;
+        const breakBar = findBreakBar(bars, range.high, range.avgVolume);
+        if (!breakBar) continue;
+        const retest = findRetestBar(bars, breakBar, range.high);
+        if (!retest || !isFreshRetestBar(retest, bars)) continue;
+        const amount = Math.min(MAX_ORDER, cash);
+        const quantity = Math.floor((amount / retest.close) * 10000) / 10000;
+        if (quantity <= 0) continue;
+        const stop = Math.min(range.low, retest.close * 0.992);
+        if (tradingMode() === "live") {
+          const placed = await placeMarketOrder({
+            sessionDate,
+            securityId: row.security_id,
+            symbol: row.symbol,
+            side: "BUY",
+            amount,
+            quantity,
+            stopPrice: stop,
+            reason: "opening_range_retest",
+            frozen,
+          });
+          notes.push(`${row.symbol} live market buy sent, order ${placed.order_id}.`);
+        } else {
+          await sql(
+            `insert into paper_positions (session_date, symbol, security_id, quantity, avg_price, stop_price)
+             values ($1,$2,$3,$4,$5,$6)`,
+            [sessionDate, row.symbol, row.security_id, quantity, retest.close, stop],
+          );
+          await writeFill(
+            sessionDate,
+            { symbol: row.symbol, security_id: row.security_id, quantity },
+            "BUY",
+            retest.close,
+            "opening_range_retest",
+            null,
+          );
+          notes.push(`${row.symbol} paper buy at ${retest.close}.`);
+        }
+        orbEntered.add(row.symbol);
+        held.add(row.symbol);
+        cash -= amount;
+        slots -= 1;
       }
-      held.add(row.symbol);
-      slots -= 1;
     }
   }
 
@@ -587,9 +630,13 @@ export async function runPaperCycle(): Promise<{ note: string }> {
   }
   const note = notes.join(" ");
   await sql("insert into paper_cycles (session_date, session, note) values ($1,$2,$3)", [sessionDate, session, note]);
-  const scanRows = rankScanRows(
-    watched.map((row) => analyzeSymbol(row, barsById.get(row.security_id) ?? [])),
-  );
   await saveScanCheck(sessionDate, tradingMode(), session, note, scanRows);
   return { note };
+}
+
+function formatNyCutoff(): string {
+  const minutes = entryCutoffNewYorkMinutes();
+  const hour = Math.floor(minutes / 60);
+  const minute = minutes % 60;
+  return `${hour}:${String(minute).padStart(2, "0")}`;
 }

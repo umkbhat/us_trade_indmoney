@@ -31,6 +31,7 @@ IND_MONEY_MPIN=
 IND_MONEY_TOTP_SECRET=
 DATABASE_URL=postgres://USER:PASSWORD@127.0.0.1:5432/us_trading
 LIVE_TRADING=
+ENTRY_CUTOFF=
 ```
 
 | Variable | Required | Purpose |
@@ -41,6 +42,7 @@ LIVE_TRADING=
 | `IND_MONEY_TOTP_SECRET` | For daily token refresh | Authenticator setup key, not the 6-digit code. |
 | `DATABASE_URL` | For local Postgres | Postgres connection string for the `us_trading` database. |
 | `LIVE_TRADING` | No | Leave unset. Live order placement stays off. |
+| `ENTRY_CUTOFF` | No | Minutes since midnight **New York** after which no new opening-range buys run (default `930` = 3:30pm). Stops and end-of-day flatten are unchanged. |
 
 Fill Client ID, MPIN, and the TOTP secret before the first live read. The access token can start empty. When those three values are set, a failed or expired token makes the desk generate a new one and write `IND_MONEY_ACCESS_TOKEN` back into `.env`. The new token is not printed.
 
@@ -68,7 +70,7 @@ Tables:
 - `ledger_holdings`: current holdings snapshot
 - `report_runs`: each EY report capture
 - `quote_snapshots`: each quote poll, including the day open, high, low, previous close, and volume
-- `candle_bars`: 5-minute candles built from those snapshots
+- `candle_bars`: 5-minute candles built from those snapshots (buckets aligned to **America/New_York**, not UTC)
 - `paper_fills` and `paper_positions`: dummy buys, sells, and profit for the New York date
 - `paper_cycles`: the note from each paper cycle
 - `scan_checks`: each paper or live candle check, newest shown first on the Paper day tab
@@ -84,7 +86,7 @@ Keep the desk running, then in another terminal:
 node scripts/paper-session.mjs
 ```
 
-The script posts a paper cycle every 30 seconds to `http://127.0.0.1:45217`. Set `DESK_URL` if the desk is on another port. The first regular-session cycle quotes tradable US common stocks, drops preferred shares, warrants, and units, keeps names priced at least $5 with day volume at least 500,000, and locks the top 150 by volume for that New York date. Later cycles keep quoting that locked list. It stores quotes and rebuilds 5-minute candles for that whole list. A paper buy still needs the 9:30–9:45 New York opening range, a later close 0.15% to 0.60% above the range high on stronger volume than the opening-range average, and a later retest that closes back above the range high. The stock must also be above the day open, the opening range must be at least 0.20% wide, and the bid-ask spread must be at most 0.50%. A paper sell uses the last price on a stop or in the last 20 minutes before the close. Shorts are not used. Frozen holdings and `UHG`, `UNH`, `BHGE`, and `BKR` are skipped.
+The script posts a paper cycle every 30 seconds to `http://127.0.0.1:45217`. Set `DESK_URL` if the desk is on another port. The first regular-session cycle quotes tradable US common stocks, drops preferred shares, warrants, and units, keeps names priced at least $5 with day volume at least 500,000, and locks the top 150 by volume for that New York date. Later cycles keep quoting that locked list. It stores quotes and rebuilds 5-minute candles for that whole list. A paper buy still needs the 9:30–9:45 New York opening range, a later close 0.15% to 0.60% above the range high on stronger volume than the opening-range average, and a retest on the **current or previous** completed 5m bar that closes back above the range high. New entries are tried in **scan rank** order (`ready` before `near_break`, and so on), not raw watch-list volume order. At most **one** `opening_range_retest` buy per symbol per New York date, and **no** new buy after a `stop` sell that day. No new buys after **3:30pm New York** unless `ENTRY_CUTOFF` overrides. The stock must also be above the day open, the opening range must be at least 0.20% wide, and the bid-ask spread must be at most 0.50%. A paper sell uses the last price on a stop or in the last 20 minutes before the close. Shorts are not used. Frozen holdings and `UHG`, `UNH`, `BHGE`, and `BKR` are skipped.
 
 Five-minute candles exist only for the time the desk was polling. The day-level open, high, and low from the quote API are stored, and they do not recreate earlier 5-minute bars.
 

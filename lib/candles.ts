@@ -53,11 +53,66 @@ export function newYorkMinutes(at: Date): number {
   return hour * 60 + minute;
 }
 
-function barStart(at: Date): Date {
-  const start = new Date(at);
-  start.setUTCSeconds(0, 0);
-  start.setUTCMinutes(Math.floor(start.getUTCMinutes() / 5) * 5);
-  return start;
+/** Minutes since midnight New York; default 15:30 — no new opening-range entries after this. */
+export function entryCutoffNewYorkMinutes(): number {
+  const raw = process.env.ENTRY_CUTOFF?.trim();
+  if (raw && /^\d+$/.test(raw)) return Number(raw);
+  return 15 * 60 + 30;
+}
+
+type NewYorkParts = {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+};
+
+function newYorkParts(at: Date): NewYorkParts {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(at);
+  const num = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? "0");
+  return {
+    year: num("year"),
+    month: num("month"),
+    day: num("day"),
+    hour: num("hour"),
+    minute: num("minute"),
+    second: num("second"),
+  };
+}
+
+function utcInstantFromNewYork(parts: NewYorkParts): Date {
+  const targetDay = `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+  const targetMinutes = parts.hour * 60 + parts.minute;
+  let guess = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+  for (let i = 0; i < 4; i++) {
+    const actual = newYorkParts(new Date(guess));
+    const actualDay = `${actual.year}-${String(actual.month).padStart(2, "0")}-${String(actual.day).padStart(2, "0")}`;
+    const actualMinutes = actual.hour * 60 + actual.minute;
+    let dayOffset = 0;
+    if (actualDay < targetDay) dayOffset = 1;
+    else if (actualDay > targetDay) dayOffset = -1;
+    const minuteDelta = dayOffset * 24 * 60 + (targetMinutes - actualMinutes);
+    guess += minuteDelta * 60_000 + (parts.second - actual.second) * 1000;
+  }
+  return new Date(guess);
+}
+
+/** Floor snapshot time to the start of its 5-minute bucket in America/New_York. */
+export function barStartAmericaNewYork(at: Date): Date {
+  const ny = newYorkParts(at);
+  const flooredMinute = Math.floor(ny.minute / 5) * 5;
+  return utcInstantFromNewYork({ ...ny, minute: flooredMinute, second: 0 });
 }
 
 export async function storeSnapshots(sessionDate: string, rows: QuoteSnapshot[]): Promise<void> {
@@ -103,7 +158,7 @@ export async function rebuildBars(sessionDate: string, securityId: string): Prom
   for (const row of snapshots) {
     const price = num(row.live_price);
     if (price == null) continue;
-    const start = barStart(new Date(row.captured_at)).toISOString();
+    const start = barStartAmericaNewYork(new Date(row.captured_at)).toISOString();
     const group = groups.get(start) ?? { symbol: row.symbol, prices: [], volumes: [] };
     group.prices.push(price);
     const volume = num(row.volume);
